@@ -1,0 +1,145 @@
+---
+title: MappingTarget
+description: Value object containing information about the target property being mapped
+---
+
+## Overview
+
+`MappingTarget` is a simple value object that provides information about the target property or parameter being mapped. It's passed to `MapInterface` and `CastInterface` implementations to enable context-aware extraction and transformation logic.
+
+<Info>
+This class is primarily used when implementing custom mapping attributes or casters. Most users won't need to instantiate it directly.
+</Info>
+
+## Class definition
+
+```php
+namespace Luimedi\Remap;
+
+class MappingTarget
+{
+    public function __construct(
+        public string $name,
+        public ?string $type = null
+    ) {}
+}
+```
+
+## Properties
+
+<ParamField path="name" type="string">
+  The name of the target property or parameter being mapped.
+</ParamField>
+
+<ParamField path="type" type="?string">
+  The type of the target property or parameter, if available from type hints. Null if the type cannot be determined.
+</ParamField>
+
+## Usage in custom attributes
+
+When implementing `MapInterface` or `CastInterface`, you receive a `MappingTarget` instance that describes what property is being mapped:
+
+```php
+use Luimedi\Remap\Attribute\MapInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+class CustomMapper implements MapInterface
+{
+    public function map(mixed $from, ContextInterface $context, MappingTarget $target): mixed
+    {
+        // Use target name for auto-resolution
+        $propertyName = $target->name;
+        
+        // Use target type for type-aware extraction
+        if ($target->type === 'int') {
+            return (int) $from->$propertyName;
+        }
+        
+        return $from->$propertyName;
+    }
+}
+```
+
+## Example: Auto-resolution using target name
+
+The built-in `MapProperty` attribute uses the target name for auto-resolution when no explicit source is provided:
+
+```php
+#[ConstructorMapper]
+class UserDto
+{
+    public function __construct(
+        // No source specified - uses target name 'username'
+        #[MapProperty]
+        public string $username,
+
+        // Explicit source overrides target name
+        #[MapProperty(source: 'email_address')]
+        public string $email
+    ) {}
+}
+```
+
+Internally, `MapProperty` checks if a source was provided. If not, it uses `$target->name`:
+
+```php
+public function map(mixed $from, ContextInterface $context, MappingTarget $target): mixed
+{
+    $source = $this->source ?? $target->name;
+    return Data::get($from, $source);
+}
+```
+
+## Example: Type-aware casting
+
+Custom casters can use the target type to determine the appropriate transformation:
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class SmartCast implements CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context, MappingTarget $mappingTarget): mixed
+    {
+        // Cast based on target type
+        return match($mappingTarget->type) {
+            'int' => (int) $value,
+            'float' => (float) $value,
+            'bool' => (bool) $value,
+            'string' => (string) $value,
+            default => $value
+        };
+    }
+}
+```
+
+## When type is available
+
+The `type` property is populated when:
+
+- The target property has a type hint in the class definition
+- The target constructor parameter has a type hint
+
+Example where type is available:
+
+```php
+class Product
+{
+    #[MapProperty]
+    public int $price;  // type = 'int'
+
+    #[MapProperty]
+    public string $name;  // type = 'string'
+
+    #[MapProperty]
+    public $description;  // type = null (no type hint)
+}
+```
+
+## See also
+
+- [MapInterface](/api/interfaces/map-interface) - Interface that receives MappingTarget
+- [CastInterface](/api/interfaces/cast-interface) - Interface that receives MappingTarget
+- [MapProperty](/api/attributes/map-property) - Example of auto-resolution using target name

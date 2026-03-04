@@ -1,0 +1,167 @@
+---
+title: MapInterface
+description: Interface for implementing custom property mapping strategies
+---
+
+## Overview
+
+The `MapInterface` defines the contract for implementing custom mapping attributes. Classes implementing this interface can be used as attributes on properties or constructor parameters to extract values from source objects during the mapping process.
+
+<Info>
+Map attributes are executed **before** cast attributes. When both are present on a property, mapping extracts the value first, then casting transforms it.
+</Info>
+
+## Interface definition
+
+```php
+namespace Luimedi\Remap\Attribute;
+
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+interface MapInterface
+{
+    public function map(mixed $from, ContextInterface $context, MappingTarget $target): mixed;
+}
+```
+
+## Method signature
+
+### map()
+
+Extracts a value from the source object.
+
+<ParamField path="from" type="mixed">
+  The source object or data structure to extract the value from.
+</ParamField>
+
+<ParamField path="context" type="ContextInterface">
+  The mapping context providing access to the mapper and additional runtime information.
+</ParamField>
+
+<ParamField path="target" type="MappingTarget">
+  Information about the target property, including its name and type. Can be used for auto-resolution.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The extracted value that will be assigned to the target property (or passed to casters if present).
+</ResponseField>
+
+## Built-in implementations
+
+Remap provides these built-in implementations:
+
+- **MapProperty** - Extracts values using dot-notation property access
+- **MapGetter** - Extracts values by calling getter methods
+
+## Example implementation
+
+Here's how to create a custom mapping attribute that extracts values from a specific array key:
+
+```php
+<?php
+
+namespace App\Mapping;
+
+use Attribute;
+use Luimedi\Remap\Attribute\MapInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class MapArrayKey implements MapInterface
+{
+    public function __construct(
+        protected string $key,
+        protected mixed $default = null
+    ) {}
+
+    public function map(mixed $from, ContextInterface $context, MappingTarget $target): mixed
+    {
+        if (!is_array($from)) {
+            return $this->default;
+        }
+
+        return $from[$this->key] ?? $this->default;
+    }
+}
+```
+
+### Usage
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use App\Mapping\MapArrayKey;
+
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapArrayKey(key: 'user_id')]
+        public int $id,
+
+        #[MapArrayKey(key: 'user_name', default: 'Anonymous')]
+        public string $name
+    ) {}
+}
+
+// Usage
+$mapper = new Mapper();
+$mapper->bind('type:array', UserResource::class);
+
+$data = ['user_id' => 123, 'user_name' => 'Alice'];
+$user = $mapper->map($data);
+
+echo $user->id;   // 123
+echo $user->name; // 'Alice'
+```
+
+## Advanced example with context
+
+This example shows a mapping attribute that uses context to resolve values:
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class MapWithFallback implements MapInterface
+{
+    public function __construct(
+        protected string $primary,
+        protected string $fallback
+    ) {}
+
+    public function map(mixed $from, ContextInterface $context, MappingTarget $target): mixed
+    {
+        // Try primary source
+        if (is_object($from) && property_exists($from, $this->primary)) {
+            $value = $from->{$this->primary};
+            if ($value !== null) {
+                return $value;
+            }
+        }
+
+        // Fall back to context
+        return $context->get($this->fallback);
+    }
+}
+```
+
+<Note>
+The `MappingTarget` parameter provides the target property name and type, which can be useful for auto-resolution or type-aware extraction logic.
+</Note>
+
+## Execution order
+
+When multiple attributes are present on a property:
+
+1. **MapInterface** attributes execute first to extract the source value
+2. **CastInterface** attributes execute next to transform the value
+3. The final value is assigned to the property
+
+This ordering is enforced by `PropertyMapper` and `ConstructorMapper`.
+
+## See also
+
+- [MapProperty](/api/attributes/map-property) - Built-in property mapping attribute
+- [MapGetter](/api/attributes/map-getter) - Built-in getter mapping attribute
+- [CastInterface](/api/interfaces/cast-interface) - For implementing value transformations
+- [MappingTarget](/api/mapping-target) - The target information object

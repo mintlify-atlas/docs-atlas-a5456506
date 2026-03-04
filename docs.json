@@ -70,7 +70,8 @@
             "pages": [
               "api/mapper",
               "api/engine",
-              "api/context"
+              "api/context",
+              "api/mapping-target"
             ]
           },
           {
@@ -100,6 +101,7 @@
             "group": "Interfaces",
             "pages": [
               "api/interfaces/cast-interface",
+              "api/interfaces/map-interface",
               "api/interfaces/transformer-interface"
             ]
           }
