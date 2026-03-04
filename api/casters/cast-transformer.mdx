@@ -1,0 +1,192 @@
+---
+title: CastTransformer
+description: Recursively transform nested objects and arrays using the mapping engine
+---
+
+## Overview
+
+The `CastTransformer` caster enables recursive object mapping by delegating transformation to the Remap engine. It handles nested objects, arrays, and prevents infinite recursion when objects reference their parents.
+
+## Constructor parameters
+
+The `CastTransformer` class has no constructor parameters.
+
+## Behavior
+
+The `cast()` method implements sophisticated transformation logic:
+
+### Null values
+
+Returns `null` immediately without attempting transformation.
+
+### Scalar values
+
+Scalar values (string, int, float, bool) that are neither arrays nor objects are returned as-is. This allows mixed arrays with scalar values to work correctly.
+
+### Type resolution
+
+The caster determines the target type by:
+1. Using the `MappingTarget::type` if it's a valid class name
+2. Otherwise, calling the engine's `resolve()` method to determine the type from the value
+
+### Object transformation
+
+When transforming objects, the caster:
+
+1. **Checks the mapping registry**: If this object has already been mapped, returns the cached mapped instance
+2. **Guards against recursion**: Maintains a casting stack in the context to detect circular references
+3. **Handles circular references**: If recursion is detected, returns the registry entry if available, otherwise returns `null`
+4. **Transforms the object**: Uses the engine to execute the mapping
+5. **Cleans up the stack**: Ensures the casting stack is properly maintained even if an error occurs
+
+### Array transformation
+
+Arrays are transformed directly using the engine's `execute()` method with the resolved or specified target type.
+
+<Warning>
+  The caster relies on internal context keys:
+  - `__engine__`: The Remap engine instance
+  - `__mapping_registry__`: Registry of already-mapped objects
+  - `__casting_stack__`: Stack of object IDs currently being cast
+  
+  These should not be modified manually.
+</Warning>
+
+## Example usage
+
+### Basic nested object mapping
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+class Address
+{
+    public function __construct(
+        public string $street,
+        public string $city
+    ) {}
+}
+
+class User
+{
+    public function __construct(
+        public string $name,
+        
+        #[CastTransformer]
+        public Address $address
+    ) {}
+}
+```
+
+```php
+$user = $mapper->map([
+    'name' => 'John Doe',
+    'address' => [
+        'street' => '123 Main St',
+        'city' => 'Springfield'
+    ]
+], User::class);
+
+// The address array is automatically transformed into an Address object
+```
+
+### Handling circular references
+
+```php
+class Employee
+{
+    public function __construct(
+        public string $name,
+        
+        #[CastTransformer]
+        public ?Employee $manager = null
+    ) {}
+}
+
+class Department
+{
+    public function __construct(
+        public string $name,
+        
+        #[CastTransformer]
+        public Employee $head
+    ) {}
+}
+```
+
+```php
+// Even with complex circular references, the transformer handles it gracefully
+$dept = $mapper->map([
+    'name' => 'Engineering',
+    'head' => [
+        'name' => 'Alice',
+        'manager' => [
+            'name' => 'Bob',
+            'manager' => null
+        ]
+    ]
+], Department::class);
+```
+
+### Mixed scalar and object arrays
+
+```php
+class Tag
+{
+    public function __construct(
+        public string $name
+    ) {}
+}
+
+class Article
+{
+    public function __construct(
+        public string $title,
+        
+        #[CastTransformer]
+        public array $metadata  // Can contain mixed types
+    ) {}
+}
+```
+
+```php
+$article = $mapper->map([
+    'title' => 'Hello World',
+    'metadata' => [
+        'views' => 100,        // Scalar, returned as-is
+        'featured' => true,    // Scalar, returned as-is
+        'author' => 'John'     // Scalar, returned as-is
+    ]
+], Article::class);
+
+// Scalars in the array are preserved
+```
+
+## Implementation details
+
+**Location**: `/home/daytona/workspace/source/src/Attribute/Cast/CastTransformer.php:13`
+
+The caster uses `spl_object_hash()` to generate unique identifiers for objects to track them in the mapping registry and casting stack. This ensures that:
+
+- The same source object always maps to the same target instance
+- Circular references don't cause infinite loops
+- Parent-child relationships are preserved correctly
+
+**Attribute target**: `Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY`
+
+## Recursion prevention
+
+The caster implements a sophisticated recursion detection mechanism:
+
+1. **Casting stack**: Maintains a stack of object IDs currently being cast
+2. **Early return**: If an object is already in the stack, returns the cached result or null
+3. **Stack cleanup**: Uses a try-finally block to ensure the stack is properly maintained
+
+This prevents infinite loops when objects have circular references, such as:
+- Parent-child relationships where children reference their parent
+- Graph structures with cycles
+- Self-referential data structures
+
+<Note>
+  When recursion is detected and no cached mapping exists, the caster returns `null` to satisfy typed constructors and prevent errors.
+</Note>

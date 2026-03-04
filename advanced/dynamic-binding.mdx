@@ -1,0 +1,165 @@
+---
+title: Dynamic binding
+description: Use callable resolvers to determine target types at runtime based on source data and context
+---
+
+Dynamic binding allows you to bind a source type to a callable resolver instead of a static target class. The resolver inspects the source object and context at runtime to choose the appropriate target type, enabling polymorphic mapping based on runtime conditions.
+
+## How dynamic binding works
+
+When you bind a source type to a callable instead of a class name, Remap invokes that callable during the mapping process. The resolver receives two arguments:
+
+- `$from` - The source object being mapped
+- `$context` - The current `ContextInterface` instance containing runtime data
+
+The resolver must return a string representing the fully-qualified target class name.
+
+```php
+$mapper->bind(SourceClass::class, function($from, $context) {
+    // Inspect $from or $context to decide the target type
+    return TargetClass::class;
+});
+```
+
+## Basic example with source inspection
+
+This example demonstrates choosing between `AdminResource` and `UserResource` based on the source object's role:
+
+```php
+use Luimedi\Remap\Mapper;
+
+// Source type
+class UserInput
+{
+    public function __construct(public string $name, public string $role) {}
+    public function isAdmin(): bool { return $this->role === 'admin'; }
+}
+
+// Target types
+class AdminResource { public string $name; public string $level = 'admin'; }
+class UserResource  { public string $name; public string $level = 'user'; }
+
+$mapper = new Mapper();
+
+// Bind the source class to a resolver callable that inspects the source
+$mapper->bind(UserInput::class, function($from, $context) {
+    if ($from->isAdmin()) {
+        return AdminResource::class;
+    }
+    return UserResource::class;
+});
+
+// Map based on the source's own data
+$admin = $mapper->map(new UserInput('Alice', 'admin'));
+// Result: AdminResource instance
+
+$user = $mapper->map(new UserInput('Bob', 'user'));
+// Result: UserResource instance
+```
+
+## Context-aware resolvers
+
+Resolvers can also consult the context to make binding decisions based on external runtime data:
+
+```php
+$mapper->bind(UserInput::class, function($from, $context) {
+    // Resolver can consult the source object or the context values
+    if ($from->isAdmin() || $context->get('force_admin') === true) {
+        return AdminResource::class;
+    }
+    return UserResource::class;
+});
+
+// Set context before mapping
+$mapper->withContext('force_admin', true);
+$resource = $mapper->map(new UserInput('Bob', 'user'));
+// Result: AdminResource (context override)
+```
+
+<Info>
+See the [Context](/advanced/context) page for detailed information on passing runtime data to resolvers and casters.
+</Info>
+
+## Use cases for dynamic binding
+
+<Tip>
+**When to use dynamic binding:**
+
+- Mapping polymorphic data where the target type depends on source properties (e.g., user roles, product types)
+- Implementing feature flags that route to different target implementations
+- A/B testing scenarios where mapping behavior varies by experiment group
+- Multi-tenancy where different tenants use different resource formats
+</Tip>
+
+## Combining with nested transformers
+
+Dynamic resolvers work seamlessly with `CastTransformer` for nested object mapping. The resolver chooses the target type, and the caster maps nested structures into that chosen type:
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+class DocumentInput
+{
+    public function __construct(
+        public string $title,
+        public UserInput $author
+    ) {}
+}
+
+#[ConstructorMapper]
+class DocumentResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+
+        // CastTransformer will use the dynamic resolver
+        #[MapProperty(source: 'author')]
+        #[CastTransformer]
+        public AdminResource|UserResource $author
+    ) {}
+}
+
+$mapper->bind(UserInput::class, function($from, $context) {
+    return $from->isAdmin() ? AdminResource::class : UserResource::class;
+});
+$mapper->bind(DocumentInput::class, DocumentResource::class);
+
+$doc = new DocumentInput(
+    'Security Policy',
+    new UserInput('Alice', 'admin')
+);
+
+$mapped = $mapper->map($doc);
+// $mapped->author will be AdminResource
+```
+
+## Best practices
+
+<Note>
+**Keep resolvers deterministic:**
+
+- Resolvers should be pure functions without side effects
+- Given the same source and context, always return the same target type
+- Avoid relying on global mutable state or external services
+</Note>
+
+<Warning>
+**Resolver requirements:**
+
+- Must return a fully-qualified class name as a string
+- The returned class must exist and be mappable
+- Throwing an exception from a resolver will halt the mapping process
+</Warning>
+
+## Type safety considerations
+
+When using dynamic binding with typed properties, PHP's type system requires union types or mixed types for properties that may receive different target classes:
+
+```php
+public AdminResource|UserResource $user; // Union type
+// or
+public mixed $user; // Less type-safe but flexible
+```

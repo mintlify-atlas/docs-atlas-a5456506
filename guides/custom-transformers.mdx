@@ -1,0 +1,371 @@
+---
+title: Custom transformers
+description: Implement TransformerInterface to take full control of object instantiation and mapping
+---
+
+While `ConstructorMapper` and `PropertyMapper` cover most mapping scenarios, sometimes you need complete control over how a target instance is created. `TransformerInterface` lets you write custom class-level transformers that handle the entire mapping process.
+
+## What are transformers?
+
+Transformers are class-level attributes that control how an instance is created from a source object. Unlike casters (which transform individual values), transformers operate at the object level and can:
+
+- Customize object instantiation logic
+- Perform complex initialization that can't be expressed with parameter mapping
+- Integrate with legacy code or third-party APIs that need special construction
+- Pre-process or post-process objects during mapping
+
+<Note>
+`ConstructorMapper` and `PropertyMapper` are both built-in transformers that implement `TransformerInterface`.
+</Note>
+
+## TransformerInterface
+
+The interface defines a single method:
+
+```php
+namespace Luimedi\Remap\Attribute;
+
+use Luimedi\Remap\ContextInterface;
+
+interface TransformerInterface
+{
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context
+    ): mixed;
+}
+```
+
+### Parameters
+
+- `$source` - The source object or array being mapped from
+- `$target` - Either a class name (string) or an existing instance to populate
+- `$context` - The mapping context with runtime data
+
+### Return value
+
+Must return a concrete instance of the target class. This instance will be used as the mapping result.
+
+## Basic custom transformer
+
+Here's a simple transformer that creates instances with custom logic:
+
+```php
+namespace App\Mapping;
+
+use Attribute;
+use Luimedi\Remap\Attribute\TransformerInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_CLASS)]
+class SimpleTransformer implements TransformerInterface
+{
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context
+    ): mixed {
+        // Get the target class name
+        $class = is_string($target) ? $target : get_class($target);
+
+        // Create a new instance
+        $instance = new $class();
+
+        // Populate it with custom logic
+        if (is_object($source) && property_exists($source, 'name')) {
+            $instance->name = strtoupper($source->name);
+        }
+
+        return $instance;
+    }
+}
+```
+
+Usage:
+
+```php
+use App\Mapping\SimpleTransformer;
+
+#[SimpleTransformer]
+class ProductResource
+{
+    public string $name;
+    public float $price;
+}
+
+$mapper = new Mapper();
+$mapper->bind(ProductInput::class, ProductResource::class);
+
+$output = $mapper->map($input);
+// name will be uppercased by the transformer
+```
+
+## Transformer lifecycle
+
+Transformers run early in the mapping process:
+
+1. Engine discovers class-level transformer attributes
+2. Engine calls `transform()` on each transformer
+3. Transformer returns an instance (new or existing)
+4. Engine continues with any remaining property mappings or casters
+
+<Tip>
+If you use both a custom transformer and `PropertyMapper` on the same class, the transformer runs first to create the instance, then `PropertyMapper` assigns properties.
+</Tip>
+
+## Handling existing instances
+
+In recursive mapping scenarios, the engine may pass an existing instance to avoid cycles:
+
+```php
+public function transform(
+    mixed $source,
+    mixed $target,
+    ContextInterface $context
+): mixed {
+    // Check if we already have an instance
+    if (is_object($target)) {
+        // Populate the existing instance
+        $instance = $target;
+    } else {
+        // Create a new instance
+        $instance = new $target();
+    }
+
+    // Your mapping logic here
+
+    return $instance;
+}
+```
+
+## Advanced example: Factory-based instantiation
+
+This transformer uses a factory to create instances:
+
+```php
+namespace App\Mapping;
+
+use Attribute;
+use Luimedi\Remap\Attribute\TransformerInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_CLASS)]
+class FactoryTransformer implements TransformerInterface
+{
+    public function __construct(
+        private string $factoryClass,
+        private string $factoryMethod = 'create'
+    ) {}
+
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context
+    ): mixed {
+        $class = is_string($target) ? $target : get_class($target);
+
+        // Use the factory to create the instance
+        $factory = new $this->factoryClass();
+        $instance = $factory->{$this->factoryMethod}($source);
+
+        // Ensure we got the right type
+        if (!$instance instanceof $class) {
+            throw new \RuntimeException(
+                "Factory did not return instance of {$class}"
+            );
+        }
+
+        return $instance;
+    }
+}
+```
+
+Usage:
+
+```php
+class ProductFactory
+{
+    public function create(object $source): ProductResource
+    {
+        $product = new ProductResource();
+        $product->sku = $source->id;
+        $product->name = $source->title;
+        return $product;
+    }
+}
+
+#[FactoryTransformer(
+    factoryClass: ProductFactory::class,
+    factoryMethod: 'create'
+)]
+class ProductResource
+{
+    public string $sku;
+    public string $name;
+    public float $price;
+}
+```
+
+## Example: Metadata enrichment
+
+This transformer adds metadata before normal mapping:
+
+```php
+namespace App\Mapping;
+
+use Attribute;
+use Luimedi\Remap\Attribute\TransformerInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_CLASS)]
+class EnrichWithMetadata implements TransformerInterface
+{
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context
+    ): mixed {
+        $class = is_string($target) ? $target : get_class($target);
+        $instance = is_object($target) ? $target : new $class();
+
+        // Add metadata from context
+        if (property_exists($instance, 'mappedAt')) {
+            $instance->mappedAt = new \DateTimeImmutable();
+        }
+
+        if (property_exists($instance, 'mappedBy')) {
+            $instance->mappedBy = $context->get('user_id', 'system');
+        }
+
+        // You can also copy data from source
+        if (is_object($source)) {
+            foreach (get_object_vars($source) as $key => $value) {
+                if (property_exists($instance, $key)) {
+                    $instance->{$key} = $value;
+                }
+            }
+        }
+
+        return $instance;
+    }
+}
+```
+
+Usage:
+
+```php
+use App\Mapping\EnrichWithMetadata;
+use Luimedi\Remap\Attribute\PropertyMapper;
+
+#[EnrichWithMetadata]
+#[PropertyMapper]
+class AuditedResource
+{
+    public int $id;
+    public string $name;
+    public ?\DateTimeInterface $mappedAt = null;
+    public ?string $mappedBy = null;
+}
+
+$mapper = new Mapper();
+$mapper->withContext('user_id', 'admin');
+$mapper->bind(Input::class, AuditedResource::class);
+
+$output = $mapper->map($input);
+echo $output->mappedBy; // 'admin'
+```
+
+## Combining transformers with mappers
+
+You can use multiple transformers and mappers on the same class:
+
+```php
+#[CustomTransformer]       // Runs first
+#[ConstructorMapper]       // Runs second (if constructor mapping needed)
+#[PropertyMapper]          // Runs last
+class ComplexResource
+{
+    // Constructor parameters mapped by ConstructorMapper
+    public function __construct(
+        public int $id
+    ) {}
+
+    // Properties mapped by PropertyMapper
+    public string $name;
+    public string $description;
+}
+```
+
+The order is:
+1. Custom transformers (class-level)
+2. Built-in transformers like `ConstructorMapper`
+3. Property-level mappers like `PropertyMapper`
+
+## Using context in transformers
+
+Transformers can read and write to the context:
+
+```php
+public function transform(
+    mixed $source,
+    mixed $target,
+    ContextInterface $context
+): mixed {
+    $class = is_string($target) ? $target : get_class($target);
+    $instance = new $class();
+
+    // Read from context
+    $debug = $context->get('debug', false);
+
+    if ($debug) {
+        $instance->debugInfo = [
+            'source_type' => get_class($source),
+            'mapped_at' => time(),
+        ];
+    }
+
+    // You could also modify context for downstream casters
+    // Note: Context modifications affect only the current mapping
+
+    return $instance;
+}
+```
+
+## Best practices
+
+<Accordion title="Always return a concrete instance">
+  The `transform()` method must return an instance of the target class. Never return null or a different type.
+</Accordion>
+
+<Accordion title="Handle both string and object targets">
+  The `$target` parameter can be a class name (string) or an existing instance (for recursive mapping). Handle both cases.
+</Accordion>
+
+<Accordion title="Keep transformers deterministic">
+  Avoid side effects like database calls, API requests, or writing to global state. Use transformers for object creation and initialization only.
+</Accordion>
+
+<Accordion title="Cooperate with other mappers">
+  If your transformer is used alongside `PropertyMapper` or `ConstructorMapper`, ensure they work together. The transformer creates the instance, and other mappers can populate it further.
+</Accordion>
+
+<Accordion title="Use context for configuration">
+  Pass runtime options via context rather than hard-coding values. This makes transformers more flexible and testable.
+</Accordion>
+
+<Accordion title="Document complex logic">
+  If your transformer does non-obvious transformations, document the behavior clearly so other developers understand the mapping rules.
+</Accordion>
+
+## When to use custom transformers
+
+Consider custom transformers when:
+
+- You need to integrate with factories or builders that create complex objects
+- Legacy code requires special instantiation patterns
+- You want to enrich objects with metadata during mapping
+- Standard constructor/property mapping isn't sufficient
+- You need to apply cross-cutting concerns (logging, auditing, validation) during mapping
+
+For most cases, `ConstructorMapper` and `PropertyMapper` are sufficient. Use custom transformers only when you need the extra flexibility.

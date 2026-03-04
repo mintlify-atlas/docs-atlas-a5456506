@@ -1,0 +1,265 @@
+---
+title: Property mapper
+description: Use PropertyMapper to map values directly to public properties for flexible, mutable objects
+---
+
+The `PropertyMapper` attribute instructs Remap to map values by directly assigning them to public properties on your target class. This approach is convenient for mutable DTOs, API responses, or when you prefer property-based initialization over constructors.
+
+## How it works
+
+When the Remap engine encounters a class with `PropertyMapper`, it:
+
+1. Creates an instance of the target class
+2. Inspects all public properties for mapping attributes
+3. Extracts values from the source using `MapProperty` or `MapGetter`
+4. Applies any casters
+5. Assigns the transformed values directly to the properties
+
+## Basic example
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[PropertyMapper]
+class ArticleResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+
+    #[MapProperty(source: 'body')]
+    public string $body;
+
+    #[MapProperty(source: 'views')]
+    public int $views;
+}
+```
+
+## Mapping properties with casters
+
+Property mapping works seamlessly with casters to transform values during assignment:
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[PropertyMapper]
+class ArticleResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+
+    #[MapProperty(source: 'body')]
+    public string $body;
+
+    #[MapProperty(source: 'publishedAt')]
+    #[CastDateTime]
+    public string $publishedAt;
+}
+```
+
+## Working example
+
+Here's a complete example showing property mapping in action:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+// Source object
+class ArticleEntity
+{
+    public string $title = 'Understanding Remap';
+    public string $body = 'Remap makes object mapping simple...';
+    public DateTime $publishedAt;
+
+    public function __construct()
+    {
+        $this->publishedAt = new DateTime('2024-01-15');
+    }
+}
+
+// Target resource
+#[PropertyMapper]
+class ArticleResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+
+    #[MapProperty(source: 'body')]
+    public string $body;
+
+    #[MapProperty(source: 'publishedAt')]
+    #[CastDateTime]
+    public string $publishedAt;
+}
+
+// Map it
+$mapper = new Mapper();
+$mapper->bind(ArticleEntity::class, ArticleResource::class);
+
+$entity = new ArticleEntity();
+$resource = $mapper->map($entity);
+
+echo $resource->title; // 'Understanding Remap'
+echo $resource->publishedAt; // '2024-01-15T00:00:00+00:00'
+```
+
+## Property initialization
+
+You can provide default values for properties that will be used if the source doesn't provide a value:
+
+```php
+#[PropertyMapper]
+class ProductResource
+{
+    #[MapProperty(source: 'sku')]
+    public string $sku;
+
+    #[MapProperty(source: 'inStock')]
+    public bool $inStock = false; // Default if not mapped
+
+    #[MapProperty(source: 'tags')]
+    public array $tags = []; // Default empty array
+}
+```
+
+## Attribute ordering
+
+`PropertyMapper` ensures that mapping attributes (`MapProperty`, `MapGetter`) run before casting attributes. This means values are extracted first, then transformed:
+
+```php
+#[PropertyMapper]
+class EventResource
+{
+    // First: extract 'date' from source
+    // Then: apply CastDateTime to convert it
+    #[MapProperty(source: 'date')]
+    #[CastDateTime]
+    public string $date;
+}
+```
+
+<Note>
+The mapping order is always: **extract value → apply casters → assign to property**.
+</Note>
+
+## Combining with ConstructorMapper
+
+You can use both `ConstructorMapper` and `PropertyMapper` on the same class. The constructor runs first to initialize required fields, then properties are assigned:
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[ConstructorMapper]
+#[PropertyMapper]
+class ProductResource
+{
+    // Assigned via PropertyMapper
+    #[MapProperty(source: 'description')]
+    public string $description;
+
+    #[MapProperty(source: 'tags')]
+    public array $tags = [];
+
+    // Initialized via ConstructorMapper
+    public function __construct(
+        #[MapProperty(source: 'sku')]
+        public string $sku,
+
+        #[MapProperty(source: 'price')]
+        public float $price
+    ) {}
+}
+```
+
+This pattern lets you:
+- Use the constructor for required, immutable fields
+- Use properties for optional or supplementary data
+
+## PropertyMapper vs ConstructorMapper
+
+<Accordion title="When to use PropertyMapper">
+  - Working with mutable DTOs or data containers
+  - Building flexible API responses that may have optional fields
+  - Mapping to legacy classes that don't use constructor injection
+  - Need simpler syntax without constructor parameters
+</Accordion>
+
+<Accordion title="When to use ConstructorMapper">
+  - Building immutable value objects or domain models
+  - All properties are required and should be set at construction
+  - Type safety and validation are critical
+  - Following dependency injection patterns
+</Accordion>
+
+<Accordion title="When to use both">
+  - Core fields must be immutable (constructor)
+  - Supplementary fields can be mutable (properties)
+  - Mixed requirements: some required, some optional
+  - Retrofitting existing classes without breaking changes
+</Accordion>
+
+## Nested property access
+
+Like `ConstructorMapper`, `PropertyMapper` supports dot-notation for nested data:
+
+```php
+class OrderEntity
+{
+    public array $customer = [
+        'name' => 'John Doe',
+        'email' => 'john@example.com'
+    ];
+}
+
+#[PropertyMapper]
+class OrderResource
+{
+    #[MapProperty(source: 'customer.name')]
+    public string $customerName;
+
+    #[MapProperty(source: 'customer.email')]
+    public string $customerEmail;
+}
+```
+
+## Using MapGetter with properties
+
+You can call methods on the source object when mapping to properties:
+
+```php
+class ProductEntity
+{
+    public function __construct(
+        public float $price,
+        public float $taxRate
+    ) {}
+
+    public function getTotalPrice(): float
+    {
+        return $this->price * (1 + $this->taxRate);
+    }
+}
+
+#[PropertyMapper]
+class ProductResource
+{
+    #[MapProperty(source: 'price')]
+    public float $price;
+
+    #[MapGetter(source: 'getTotalPrice')]
+    public float $totalPrice;
+}
+```
+
+## Best practices
+
+- Use `PropertyMapper` when mutability is acceptable or desired
+- Provide sensible default values for optional properties
+- Combine with `ConstructorMapper` to balance immutability and flexibility
+- Keep property assignments simple; use casters for complex transformations
+- Consider using `PropertyMapper` for quick prototypes and `ConstructorMapper` for production models

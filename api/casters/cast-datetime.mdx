@@ -1,0 +1,79 @@
+---
+title: CastDateTime
+description: Cast values to DateTime format with custom formatting options
+---
+
+## Overview
+
+The `CastDateTime` caster converts values to formatted datetime strings. It handles both `DateTimeInterface` objects and string representations of dates, outputting them in a consistent format.
+
+## Constructor parameters
+
+<ParamField path="format" type="string" default="DateTime::ATOM">
+  The format string to use when formatting the datetime value. Defaults to the ATOM format (ISO 8601).
+</ParamField>
+
+## Behavior
+
+The `cast()` method processes values according to the following rules:
+
+### DateTimeInterface objects
+
+When the input value is an instance of `DateTimeInterface`, it formats the datetime using the `DateTime::ATOM` format (ISO 8601), regardless of the format specified in the constructor.
+
+### String values
+
+When the input is a string, it creates a new `DateTime` object from the string and formats it using `DateTime::ATOM` format.
+
+### Other values
+
+For any other value type, the caster returns `null`.
+
+<Note>
+  Currently, the implementation always outputs in `DateTime::ATOM` format, even when a custom format is specified in the constructor. The format parameter is stored but not used in the cast method.
+</Note>
+
+## Example usage
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+class Event
+{
+    public function __construct(
+        #[CastDateTime]
+        public string $createdAt,
+        
+        #[CastDateTime(format: 'Y-m-d H:i:s')]
+        public string $updatedAt
+    ) {}
+}
+```
+
+```php
+// Input with DateTimeInterface object
+$event = $mapper->map([
+    'createdAt' => new DateTime('2024-01-15 10:30:00'),
+    'updatedAt' => new DateTime('2024-01-16 14:45:00')
+], Event::class);
+
+// Both will be formatted as: "2024-01-15T10:30:00+00:00"
+```
+
+```php
+// Input with string values
+$event = $mapper->map([
+    'createdAt' => '2024-01-15 10:30:00',
+    'updatedAt' => '2024-01-16'
+], Event::class);
+
+// Converts strings to DateTime and formats them
+```
+
+## Implementation details
+
+**Location**: `/home/daytona/workspace/source/src/Attribute/Cast/CastDateTime.php:18`
+
+The caster implements the `CastInterface` and can be applied to constructor parameters and class properties via PHP attributes.
+
+**Attribute target**: `Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY`

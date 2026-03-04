@@ -1,0 +1,123 @@
+---
+title: MapProperty
+description: Maps a source property or array key to a target property using dot-notation access
+---
+
+## Overview
+
+The `MapProperty` attribute maps data from a source object property or array key to a target property. It supports dot-notation for accessing nested properties and automatically resolves the source when not explicitly specified.
+
+## Constructor
+
+<ParamField path="source" type="string" optional>
+  The source property path to map from. Supports dot-notation for nested access (e.g., `user.address.city`). If not specified, uses the target property name.
+</ParamField>
+
+## Behavior
+
+### Auto-resolution
+
+When the `source` parameter is omitted, `MapProperty` automatically uses the target property name to look up the value from the source object or array.
+
+```php
+class UserDto
+{
+    #[MapProperty] // Maps from $source['username'] or $source->username
+    public string $username;
+}
+```
+
+### Dot-notation access
+
+The `source` parameter supports dot-notation for accessing nested properties in objects or arrays:
+
+```php
+class AddressDto
+{
+    #[MapProperty(source: 'user.address.street')]
+    public string $street;
+    
+    #[MapProperty(source: 'user.address.city')]
+    public string $city;
+}
+```
+
+### Mixed data types
+
+The attribute works with both arrays and objects, traversing the path segment by segment:
+
+```php
+$source = [
+    'user' => [
+        'profile' => (object) ['name' => 'John']
+    ]
+];
+
+class ProfileDto
+{
+    #[MapProperty(source: 'user.profile.name')] // Accesses mixed array/object
+    public string $name;
+}
+```
+
+<Note>
+  If any segment in the dot-notation path doesn't exist, the mapping returns `null` as the default value.
+</Note>
+
+## Usage targets
+
+The `MapProperty` attribute can be applied to:
+- Class properties
+- Constructor parameters
+
+```php
+class ProductDto
+{
+    #[MapProperty(source: 'product.name')]
+    public string $name;
+    
+    public function __construct(
+        #[MapProperty(source: 'product.id')]
+        public int $id
+    ) {}
+}
+```
+
+## Example
+
+```php
+use Luimedi\Remap\Attribute\MapProperty;
+
+class OrderDto
+{
+    #[MapProperty]
+    public int $orderId;
+    
+    #[MapProperty(source: 'customer.name')]
+    public string $customerName;
+    
+    #[MapProperty(source: 'items.0.product.title')]
+    public string $firstProductTitle;
+}
+
+$source = [
+    'orderId' => 12345,
+    'customer' => [
+        'name' => 'Jane Doe'
+    ],
+    'items' => [
+        ['product' => ['title' => 'Widget']]
+    ]
+];
+
+// Result:
+// OrderDto {
+//   orderId: 12345,
+//   customerName: 'Jane Doe',
+//   firstProductTitle: 'Widget'
+// }
+```
+
+<Tip>
+  Use `MapProperty` for simple property-to-property mapping. For method-based access, use [`MapGetter`](/api/attributes/map-getter) instead.
+</Tip>

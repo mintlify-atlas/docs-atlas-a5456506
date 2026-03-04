@@ -1,0 +1,358 @@
+---
+title: Nested objects
+description: Map objects that contain other objects using CastTransformer for recursive mapping
+---
+
+Real-world data often contains nested structures: orders with line items, users with addresses, or trees with parent-child relationships. Remap handles nested object mapping automatically using the `CastTransformer` attribute.
+
+## How it works
+
+`CastTransformer` is a special caster that delegates nested values back to the mapping engine. When applied to a property or parameter, it:
+
+1. Receives a nested object or array from the source
+2. Determines the appropriate target type (from the property's type hint)
+3. Recursively maps the nested value using the same engine
+4. Returns the mapped result
+
+## Basic nested mapping
+
+Here's a simple example with nested author data:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source objects
+class AuthorEntity
+{
+    public function __construct(
+        public string $name,
+        public string $country
+    ) {}
+}
+
+class BookEntity
+{
+    public function __construct(
+        public string $title,
+        public AuthorEntity $author
+    ) {}
+}
+
+// Target resources
+#[ConstructorMapper]
+class AuthorResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+
+        #[MapProperty(source: 'country')]
+        public string $country
+    ) {}
+}
+
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+
+        #[MapProperty(source: 'author')]
+        #[CastTransformer]
+        public AuthorResource $author
+    ) {}
+}
+
+// Map it
+$mapper = new Mapper();
+$mapper->bind(AuthorEntity::class, AuthorResource::class);
+$mapper->bind(BookEntity::class, BookResource::class);
+
+$entity = new BookEntity(
+    title: 'El Hobbit',
+    author: new AuthorEntity('J.R.R. Tolkien', 'UK')
+);
+
+$resource = $mapper->map($entity);
+
+echo $resource->title; // 'El Hobbit'
+echo $resource->author->name; // 'J.R.R. Tolkien'
+```
+
+<Note>
+`CastTransformer` uses the type hint on the target property (`AuthorResource`) to determine what to map to. You don't need to configure the target type separately.
+</Note>
+
+## Multi-level nesting
+
+Nested mapping works recursively for any depth:
+
+```php
+class AddressEntity
+{
+    public function __construct(
+        public string $street,
+        public string $city
+    ) {}
+}
+
+class UserEntity
+{
+    public function __construct(
+        public string $name,
+        public AddressEntity $address
+    ) {}
+}
+
+class OrderEntity
+{
+    public function __construct(
+        public int $id,
+        public UserEntity $user
+    ) {}
+}
+
+// Map all three levels
+#[ConstructorMapper]
+class AddressResource
+{
+    public function __construct(
+        #[MapProperty]
+        public string $street,
+
+        #[MapProperty]
+        public string $city
+    ) {}
+}
+
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapProperty]
+        public string $name,
+
+        #[MapProperty]
+        #[CastTransformer]
+        public AddressResource $address
+    ) {}
+}
+
+#[ConstructorMapper]
+class OrderResource
+{
+    public function __construct(
+        #[MapProperty]
+        public int $id,
+
+        #[MapProperty]
+        #[CastTransformer]
+        public UserResource $user
+    ) {}
+}
+```
+
+The mapper will recursively transform each level: `OrderEntity → UserEntity → AddressEntity` becomes `OrderResource → UserResource → AddressResource`.
+
+## Handling null values
+
+`CastTransformer` handles null values gracefully:
+
+```php
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+
+        #[MapProperty(source: 'author')]
+        #[CastTransformer]
+        public ?AuthorResource $author = null // Nullable
+    ) {}
+}
+
+// If author is null in the source, it will be null in the target
+$entity = new BookEntity(title: 'Anonymous Work', author: null);
+$resource = $mapper->map($entity);
+
+var_dump($resource->author); // NULL
+```
+
+## Recursive structures and cycle detection
+
+Remap safely handles recursive structures where objects reference each other:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source with parent-child relationship
+class NodeInput
+{
+    public ?NodeInput $parent = null;
+
+    public function __construct(
+        public string $name,
+        ?NodeInput $parent = null
+    ) {
+        $this->parent = $parent;
+    }
+}
+
+// Target with the same structure
+#[ConstructorMapper]
+class NodeResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+
+        #[MapProperty(source: 'parent')]
+        #[CastTransformer]
+        public ?NodeResource $parent = null
+    ) {}
+}
+
+// Create a cycle
+$parent = new NodeInput('root');
+$child = new NodeInput('child', $parent);
+$parent->parent = $child; // Cycle!
+
+$mapper = new Mapper();
+$mapper->bind(NodeInput::class, NodeResource::class);
+
+$mapped = $mapper->map($child);
+
+echo $mapped->name; // 'child'
+echo $mapped->parent->name; // 'root'
+// The cycle is preserved without infinite loops
+```
+
+<Warning>
+Remap maintains a registry during mapping to detect and prevent infinite recursion. When it encounters an object that's already being mapped, it reuses the existing mapped instance or returns null, breaking the cycle safely.
+</Warning>
+
+## Scalar values are passed through
+
+`CastTransformer` only transforms objects and arrays. Scalar values (string, int, float, bool) are returned unchanged:
+
+```php
+#[ConstructorMapper]
+class ConfigResource
+{
+    public function __construct(
+        #[MapProperty(source: 'timeout')]
+        #[CastTransformer] // No effect on scalars
+        public int $timeout
+    ) {}
+}
+```
+
+## Nested objects with PropertyMapper
+
+You can also use `CastTransformer` with `PropertyMapper` for mutable nested structures:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+
+#[PropertyMapper]
+class CompanyResource
+{
+    #[MapProperty(source: 'name')]
+    public string $name;
+
+    #[MapProperty(source: 'address')]
+    #[CastTransformer]
+    public AddressResource $address;
+}
+```
+
+## Working example with nesting
+
+Here's a complete example showing nested order data:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source entities
+class CustomerEntity
+{
+    public function __construct(
+        public string $name,
+        public string $email
+    ) {}
+}
+
+class OrderEntity
+{
+    public function __construct(
+        public int $orderId,
+        public float $total,
+        public CustomerEntity $customer
+    ) {}
+}
+
+// Target resources
+#[ConstructorMapper]
+class CustomerResource
+{
+    public function __construct(
+        #[MapProperty]
+        public string $name,
+
+        #[MapProperty]
+        public string $email
+    ) {}
+}
+
+#[ConstructorMapper]
+class OrderResource
+{
+    public function __construct(
+        #[MapProperty]
+        public int $orderId,
+
+        #[MapProperty]
+        public float $total,
+
+        #[MapProperty]
+        #[CastTransformer]
+        public CustomerResource $customer
+    ) {}
+}
+
+// Usage
+$mapper = new Mapper();
+$mapper->bind(CustomerEntity::class, CustomerResource::class);
+$mapper->bind(OrderEntity::class, OrderResource::class);
+
+$order = new OrderEntity(
+    orderId: 1001,
+    total: 299.99,
+    customer: new CustomerEntity('Jane Doe', 'jane@example.com')
+);
+
+$resource = $mapper->map($order);
+
+echo $resource->orderId; // 1001
+echo $resource->customer->name; // 'Jane Doe'
+```
+
+## Key takeaways
+
+- Use `CastTransformer` to map nested objects automatically
+- The target type is inferred from the property's type hint
+- Remap handles recursive structures and cycles safely
+- Works with both `ConstructorMapper` and `PropertyMapper`
+- Null values and scalar values are handled gracefully
+- You must bind each nested type to its target using `$mapper->bind()`

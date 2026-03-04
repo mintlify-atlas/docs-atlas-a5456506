@@ -1,0 +1,171 @@
+---
+title: PropertyMapper
+description: Map source objects to target classes using public properties with attribute-driven mappings
+---
+
+## Overview
+
+The `PropertyMapper` attribute is a class-level transformer that creates instances of target classes by mapping source data directly to public properties. It uses reflection to analyze public properties and applies mapping attributes (like `MapProperty` or `MapGetter`) to populate them.
+
+<Info>
+PropertyMapper is applied at the class level using `#[PropertyMapper]` and works with mapping attributes on public properties.
+</Info>
+
+## Usage
+
+Apply the `#[PropertyMapper]` attribute to a class to enable property-based mapping:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[PropertyMapper]
+class User
+{
+    #[MapProperty]
+    public string $name;
+    
+    #[MapProperty]
+    public string $email;
+    
+    #[MapProperty('dob')]
+    public string $birthdate;
+}
+```
+
+## Behavior
+
+The PropertyMapper follows this process:
+
+1. **Creates an instance** of the target class (or uses the provided instance)
+2. **Analyzes public properties** using reflection
+3. **Applies mapping attributes** found on each property in order
+4. **Applies cast attributes** after mapping to transform values
+5. **Sets property values** directly on the instance
+
+<Note>
+PropertyMapper only processes public properties. Private and protected properties are ignored.
+</Note>
+
+## Attribute execution order
+
+PropertyMapper ensures attributes are executed in the correct order:
+
+1. **Map attributes** (`MapInterface`) are executed first to retrieve source values
+2. **Cast attributes** (`CastInterface`) are executed second to transform values
+
+This ordering is enforced internally using `usort()` to guarantee that values are mapped before they are cast.
+
+## Parameters
+
+The PropertyMapper attribute itself has no constructor parameters. It operates on the target class's public properties.
+
+## Mapping attributes
+
+Public properties can use these mapping attributes:
+
+<ParamField path="MapProperty" type="attribute">
+  Maps a property from the source object to the target property. Optionally specify a custom source property name.
+</ParamField>
+
+<ParamField path="MapGetter" type="attribute">
+  Maps the result of a getter method from the source object to the target property.
+</ParamField>
+
+## Cast attributes
+
+After mapping, you can apply cast attributes to transform values:
+
+<ParamField path="CastTransformer" type="attribute">
+  Recursively transforms nested objects using their own mapper attributes.
+</ParamField>
+
+<ParamField path="CastDateTime" type="attribute">
+  Converts values to DateTime objects.
+</ParamField>
+
+<ParamField path="CastIterable" type="attribute">
+  Transforms arrays or iterables of objects.
+</ParamField>
+
+<ParamField path="CastDefault" type="attribute">
+  Provides default values for missing or null data.
+</ParamField>
+
+## Example with casting
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[PropertyMapper]
+class Event
+{
+    #[MapProperty]
+    public string $title;
+    
+    #[MapProperty]
+    #[CastDateTime()]
+    public string $startDate;
+    
+    #[MapProperty]
+    #[CastDateTime()]
+    public string $endDate;
+}
+```
+
+## Combining with ConstructorMapper
+
+You can use both PropertyMapper and ConstructorMapper on the same class:
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\MapGetter;
+
+#[ConstructorMapper]
+#[PropertyMapper]
+class Product
+{
+    #[MapProperty]
+    public string $category;
+    
+    public function __construct(
+        #[MapProperty]
+        public string $name,
+        #[MapGetter]
+        public float $price
+    ) {}
+}
+```
+
+<Info>
+When both attributes are used, ConstructorMapper runs first to create the instance, then PropertyMapper populates additional public properties.
+</Info>
+
+## Implementation details
+
+The PropertyMapper implements the `TransformerInterface` and provides:
+
+- **Instance handling**: Creates new instances from class names or uses existing objects
+- **Public property filtering**: Only processes properties marked with `ReflectionProperty::IS_PUBLIC`
+- **Attribute sorting**: Ensures MapInterface attributes execute before CastInterface attributes
+- **Type awareness**: Extracts property types for type-safe mapping using `MappingTarget`
+- **Direct property access**: Sets values directly without using setters or reflection hacks
+
+## Limitations
+
+<Warning>
+PropertyMapper has these limitations:
+- Only processes public properties (private and protected are skipped)
+- Requires properties to have mapping attributes to be populated
+- Cannot handle readonly properties that must be set via constructor
+</Warning>
+
+## Related attributes
+
+- [ConstructorMapper](/api/attributes/constructor-mapper) - Maps to constructor parameters instead of properties
+- [MapProperty](/api/attributes/map-property) - Maps source properties to target properties
+- [MapGetter](/api/attributes/map-getter) - Maps getter methods to target properties

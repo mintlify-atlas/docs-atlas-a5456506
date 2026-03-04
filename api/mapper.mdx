@@ -1,0 +1,222 @@
+---
+title: Mapper
+description: The main entry point for object mapping operations in Remap
+---
+
+The `Mapper` class is the primary interface for mapping objects from source types to target types using attribute-driven configuration.
+
+## Constructor
+
+Initializes the Mapper with an optional context and engine.
+
+```php
+public function __construct(?ContextInterface $context = null, ?EngineInterface $engine = null)
+```
+
+<ParamField path="context" type="?ContextInterface" default="null">
+  Optional context object for the mapping process. If not provided, a new `Context` instance is created.
+</ParamField>
+
+<ParamField path="engine" type="?EngineInterface" default="null">
+  Optional engine responsible for executing mappings. If not provided, a new `Engine` instance is created.
+</ParamField>
+
+### Example
+
+```php
+$mapper = new Mapper();
+
+// With custom context
+$context = new Context(['user_id' => 123]);
+$mapper = new Mapper($context);
+```
+
+## bind()
+
+Binds a source type to a target type or a resolver function.
+
+```php
+public function bind(string $abstract, string|callable $resolver): static
+```
+
+<ParamField path="abstract" type="string" required>
+  The source type (class name or 'type:\<type\>').
+</ParamField>
+
+<ParamField path="resolver" type="string|callable" required>
+  The target type (class name) or a resolver function with signature `callable($object, Context $context):string`.
+</ParamField>
+
+<ResponseField name="return" type="static">
+  Returns the Mapper instance for method chaining.
+</ResponseField>
+
+### Example
+
+```php
+// Bind class to class
+$mapper->bind(UserDTO::class, User::class);
+
+// Bind with resolver function
+$mapper->bind(UserDTO::class, function($object, $context) {
+    return $object->isAdmin() ? AdminUser::class : RegularUser::class;
+});
+
+// Bind primitive types
+$mapper->bind('type:array', Collection::class);
+```
+
+## withContext()
+
+Adds a contextual key-value pair to be used during mapping.
+
+```php
+public function withContext(string $key, mixed $value): static
+```
+
+<ParamField path="key" type="string" required>
+  The context key.
+</ParamField>
+
+<ParamField path="value" type="mixed" required>
+  The context value.
+</ParamField>
+
+<ResponseField name="return" type="static">
+  Returns the Mapper instance for method chaining.
+</ResponseField>
+
+### Example
+
+```php
+$mapper
+    ->withContext('organization_id', 456)
+    ->withContext('locale', 'en_US')
+    ->map($userDto);
+```
+
+## setContext()
+
+Sets the entire context object.
+
+```php
+public function setContext(ContextInterface $context): static
+```
+
+<ParamField path="context" type="ContextInterface" required>
+  The context object to set.
+</ParamField>
+
+<ResponseField name="return" type="static">
+  Returns the Mapper instance for method chaining.
+</ResponseField>
+
+<Note>
+  This method automatically adds the engine to the context under the key `__engine__`.
+</Note>
+
+### Example
+
+```php
+$context = new Context(['user_id' => 123, 'tenant' => 'acme']);
+$mapper->setContext($context);
+```
+
+## getContext()
+
+Retrieves the current context.
+
+```php
+public function getContext(): ContextInterface
+```
+
+<ResponseField name="return" type="ContextInterface">
+  The current context object.
+</ResponseField>
+
+### Example
+
+```php
+$context = $mapper->getContext();
+$userId = $context->get('user_id');
+```
+
+## map()
+
+Maps the given object to its target type.
+
+```php
+public function map(mixed $from, array $data = []): mixed
+```
+
+<ParamField path="from" type="mixed" required>
+  The source object to be mapped.
+</ParamField>
+
+<ParamField path="data" type="array" default="[]">
+  Additional contextual data for this mapping operation. This data is merged with the existing context.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The mapped target object.
+</ResponseField>
+
+<ResponseField name="throws" type="InvalidArgumentException">
+  Thrown if no binding is found or cannot be resolved.
+</ResponseField>
+
+### Example
+
+```php
+$mapper->bind(UserDTO::class, User::class);
+
+$userDto = new UserDTO('John', 'Doe');
+$user = $mapper->map($userDto);
+
+// With additional context data
+$user = $mapper->map($userDto, ['source' => 'api']);
+```
+
+## mapAsIterable()
+
+Maps the given iterable to its target type, returning an array.
+
+```php
+public function mapAsIterable(iterable $from, array $data = []): array
+```
+
+<ParamField path="from" type="iterable" required>
+  The source iterable to be mapped.
+</ParamField>
+
+<ParamField path="data" type="array" default="[]">
+  Additional contextual data for this mapping operation. This data is merged with the existing context.
+</ParamField>
+
+<ResponseField name="return" type="array">
+  An array of mapped target objects.
+</ResponseField>
+
+<ResponseField name="throws" type="InvalidArgumentException">
+  Thrown if no binding is found or cannot be resolved for any item.
+</ResponseField>
+
+<Note>
+  Each item in the iterable is resolved and mapped individually, allowing different items to map to different target types if using resolver functions.
+</Note>
+
+### Example
+
+```php
+$mapper->bind(UserDTO::class, User::class);
+
+$userDtos = [
+    new UserDTO('John', 'Doe'),
+    new UserDTO('Jane', 'Smith'),
+];
+
+$users = $mapper->mapAsIterable($userDtos);
+
+// With additional context data
+$users = $mapper->mapAsIterable($userDtos, ['batch_id' => 123]);
+```

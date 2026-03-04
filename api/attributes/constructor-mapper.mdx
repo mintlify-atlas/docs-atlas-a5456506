@@ -1,0 +1,137 @@
+---
+title: ConstructorMapper
+description: Map source objects to target classes using constructor parameters with attribute-driven mappings
+---
+
+## Overview
+
+The `ConstructorMapper` attribute is a class-level transformer that creates instances of target classes by mapping source data to constructor parameters. It uses reflection to analyze constructor parameters and applies mapping attributes (like `MapProperty` or `MapGetter`) to populate them.
+
+<Info>
+ConstructorMapper is applied at the class level using `#[ConstructorMapper]` and works with mapping attributes on constructor parameters.
+</Info>
+
+## Usage
+
+Apply the `#[ConstructorMapper]` attribute to a class to enable constructor-based mapping:
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[ConstructorMapper]
+class User
+{
+    public function __construct(
+        #[MapProperty]
+        public string $name,
+        #[MapProperty]
+        public string $email,
+        #[MapProperty('age')]
+        public int $userAge
+    ) {}
+}
+```
+
+## Behavior
+
+The ConstructorMapper follows this process:
+
+1. **Analyzes constructor parameters** using reflection
+2. **Applies mapping attributes** found on each parameter
+3. **Creates new instances** with mapped parameter values
+4. **Applies cast attributes** to transform values as needed
+5. **Handles recursive mappings** by populating existing instances when provided
+
+<Note>
+When an existing target object is provided, ConstructorMapper populates it rather than creating a new instance. This enables the Engine to pre-register placeholder instances for recursive mappings.
+</Note>
+
+## Parameters
+
+The ConstructorMapper attribute itself has no constructor parameters. It operates on the target class's constructor parameters.
+
+## Mapping attributes
+
+Constructor parameters can use these mapping attributes:
+
+<ParamField path="MapProperty" type="attribute">
+  Maps a property from the source object to the constructor parameter. Optionally specify a custom source property name.
+</ParamField>
+
+<ParamField path="MapGetter" type="attribute">
+  Maps the result of a getter method from the source object to the constructor parameter.
+</ParamField>
+
+## Cast attributes
+
+After mapping, you can apply cast attributes to transform values:
+
+<ParamField path="CastTransformer" type="attribute">
+  Recursively transforms nested objects using their own mapper attributes.
+</ParamField>
+
+<ParamField path="CastDateTime" type="attribute">
+  Converts values to DateTime objects.
+</ParamField>
+
+<ParamField path="CastDefault" type="attribute">
+  Provides default values for missing or null data.
+</ParamField>
+
+## Example with nested mapping
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\MapGetter;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+#[ConstructorMapper]
+class Order
+{
+    public function __construct(
+        #[MapProperty]
+        public string $orderId,
+        #[MapGetter]
+        public string $status,
+        #[MapProperty]
+        #[CastTransformer]
+        public Customer $customer
+    ) {}
+}
+
+#[ConstructorMapper]
+class Customer
+{
+    public function __construct(
+        #[MapProperty]
+        public string $name,
+        #[MapProperty]
+        public string $email
+    ) {}
+}
+```
+
+## Error handling
+
+<Warning>
+ConstructorMapper throws `InvalidArgumentException` when:
+- A required constructor parameter cannot be mapped from the source
+- A cast attribute is applied to a parameter without a value
+</Warning>
+
+## Implementation details
+
+The ConstructorMapper implements the `TransformerInterface` and provides:
+
+- **New instance creation**: Maps constructor parameters and creates instances using `ReflectionClass::newInstanceArgs()`
+- **Instance population**: For pre-existing instances, maps values and sets them using property reflection or bound closures
+- **Private property support**: Uses bound closures to set non-public properties when populating existing instances
+- **Type awareness**: Extracts parameter types for type-safe mapping using `MappingTarget`
+
+## Related attributes
+
+- [PropertyMapper](/api/attributes/property-mapper) - Maps to public properties instead of constructor parameters
+- [MapProperty](/api/attributes/map-property) - Maps source properties to parameters
+- [MapGetter](/api/attributes/map-getter) - Maps getter methods to parameters

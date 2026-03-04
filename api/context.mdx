@@ -1,0 +1,265 @@
+---
+title: Context
+description: Contextual information container for the mapping process
+---
+
+The `Context` class implements `ContextInterface` and provides a container for contextual data that can be accessed during the mapping process by resolvers, transformers, and mappers.
+
+## ContextInterface
+
+The interface that defines the contract for context objects. It extends `ArrayAccess`, `IteratorAggregate`, and `Countable`.
+
+```php
+interface ContextInterface extends ArrayAccess, IteratorAggregate, Countable
+{
+    public function set(string $key, mixed $value): void;
+    public function get(string $key, mixed $default = null): mixed;
+    public function all(): array;
+}
+```
+
+## Constructor
+
+Initializes the Context with optional data.
+
+```php
+public function __construct(array $data = [])
+```
+
+<ParamField path="data" type="array" default="[]">
+  Initial data to populate the context with.
+</ParamField>
+
+### Example
+
+```php
+$context = new Context();
+
+// With initial data
+$context = new Context([
+    'user_id' => 123,
+    'organization' => 'acme',
+    'locale' => 'en_US',
+]);
+```
+
+## set()
+
+Sets a contextual key-value pair.
+
+```php
+public function set(string $key, mixed $value): void
+```
+
+<ParamField path="key" type="string" required>
+  The context key.
+</ParamField>
+
+<ParamField path="value" type="mixed" required>
+  The value to store.
+</ParamField>
+
+### Example
+
+```php
+$context->set('user_id', 123);
+$context->set('settings', ['theme' => 'dark']);
+```
+
+## get()
+
+Retrieves a value from the context by key.
+
+```php
+public function get(string $key, mixed $default = null): mixed
+```
+
+<ParamField path="key" type="string" required>
+  The context key to retrieve.
+</ParamField>
+
+<ParamField path="default" type="mixed" default="null">
+  The default value to return if the key doesn't exist.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The value associated with the key, or the default value if not found.
+</ResponseField>
+
+### Example
+
+```php
+$userId = $context->get('user_id');
+$locale = $context->get('locale', 'en_US');
+```
+
+## all()
+
+Retrieves all contextual data as an array.
+
+```php
+public function all(): array
+```
+
+<ResponseField name="return" type="array">
+  All contextual data.
+</ResponseField>
+
+### Example
+
+```php
+$allData = $context->all();
+// ['user_id' => 123, 'organization' => 'acme', ...]
+```
+
+## count()
+
+Counts the number of items in the context.
+
+```php
+public function count(): int
+```
+
+<ResponseField name="return" type="int">
+  The number of key-value pairs in the context.
+</ResponseField>
+
+### Example
+
+```php
+$count = $context->count();
+$count = count($context); // Using Countable interface
+```
+
+## getIterator()
+
+Returns an iterator for traversing the context data.
+
+```php
+public function getIterator(): Traversable
+```
+
+<ResponseField name="return" type="Traversable">
+  An `ArrayIterator` instance for iterating over the context data.
+</ResponseField>
+
+### Example
+
+```php
+foreach ($context as $key => $value) {
+    echo "$key: $value\n";
+}
+```
+
+## ArrayAccess methods
+
+The Context class implements `ArrayAccess`, allowing array-like access to contextual data.
+
+### offsetExists()
+
+Checks if a key exists in the context.
+
+```php
+public function offsetExists(mixed $offset): bool
+```
+
+<ParamField path="offset" type="mixed" required>
+  The key to check.
+</ParamField>
+
+<ResponseField name="return" type="bool">
+  True if the key exists, false otherwise.
+</ResponseField>
+
+### offsetGet()
+
+Retrieves a value by key using array syntax.
+
+```php
+public function offsetGet(mixed $offset): mixed
+```
+
+<ParamField path="offset" type="mixed" required>
+  The key to retrieve.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The value associated with the key, or null if not found.
+</ResponseField>
+
+### offsetSet()
+
+Sets a value by key using array syntax.
+
+```php
+public function offsetSet(mixed $offset, mixed $value): void
+```
+
+<ParamField path="offset" type="mixed" required>
+  The key to set.
+</ParamField>
+
+<ParamField path="value" type="mixed" required>
+  The value to store.
+</ParamField>
+
+### offsetUnset()
+
+Removes a key from the context using array syntax.
+
+```php
+public function offsetUnset(mixed $offset): void
+```
+
+<ParamField path="offset" type="mixed" required>
+  The key to remove.
+</ParamField>
+
+### ArrayAccess example
+
+```php
+// Check existence
+if (isset($context['user_id'])) {
+    // Get value
+    $userId = $context['user_id'];
+}
+
+// Set value
+$context['organization'] = 'acme';
+
+// Unset value
+unset($context['temporary_flag']);
+```
+
+## Reserved context keys
+
+<Warning>
+  The following keys are reserved for internal use by Remap:
+</Warning>
+
+- `__engine__`: Stores the Engine instance (automatically set by Mapper)
+- `__mapping_registry__`: Tracks mapped instances for handling recursive references
+
+### Example usage in transformers
+
+```php
+class CustomTransformer implements TransformerInterface
+{
+    public function transform(
+        mixed $from,
+        mixed $to,
+        ContextInterface $context,
+        MappingTarget $target
+    ): mixed {
+        // Access custom context data
+        $userId = $context->get('user_id');
+        $locale = $context->get('locale', 'en_US');
+        
+        // Access the engine
+        $engine = $context->get('__engine__');
+        
+        // Perform transformation...
+        return $instance;
+    }
+}
+```

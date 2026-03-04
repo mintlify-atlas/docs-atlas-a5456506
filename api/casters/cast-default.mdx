@@ -1,0 +1,126 @@
+---
+title: CastDefault
+description: Provide default values for null or empty inputs with strict mode support
+---
+
+## Overview
+
+The `CastDefault` caster allows you to specify default values that will be used when the input value is null or empty. It supports both strict mode (only replacing null) and non-strict mode (replacing empty values).
+
+## Constructor parameters
+
+<ParamField path="default" type="mixed" default="null">
+  The default value to return if the input is null or empty. Can be any type.
+</ParamField>
+
+<ParamField path="strict" type="bool" default="false">
+  Controls when the default value is applied:
+  - `true`: Only null values will be replaced by the default value
+  - `false`: Empty values (null, '', 0, false) will be replaced by the default value
+</ParamField>
+
+## Behavior
+
+The `cast()` method processes values based on the strict mode setting:
+
+### Strict mode (strict = true)
+
+Only replaces `null` values with the default. All other values, including empty strings, zero, and false, are returned as-is.
+
+### Non-strict mode (strict = false)
+
+Replaces any value that evaluates to empty using PHP's `empty()` function. This includes:
+- `null`
+- Empty string `''`
+- Integer `0`
+- Float `0.0`
+- Boolean `false`
+- Empty array `[]`
+
+<Warning>
+  In non-strict mode, legitimate values like `0` or `false` will be replaced with the default value. Use strict mode if you need to preserve these values.
+</Warning>
+
+## Example usage
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDefault;
+
+class User
+{
+    public function __construct(
+        public string $name,
+        
+        #[CastDefault(default: 'guest')]
+        public string $username,
+        
+        #[CastDefault(default: 0, strict: true)]
+        public int $loginCount,
+        
+        #[CastDefault(default: true)]
+        public bool $isActive
+    ) {}
+}
+```
+
+### Non-strict mode example
+
+```php
+// Non-strict mode replaces empty values
+$user = $mapper->map([
+    'name' => 'John Doe',
+    'username' => '',  // Empty string
+    'loginCount' => null,
+    'isActive' => false  // Will be replaced with true!
+], User::class);
+
+// Result:
+// username = 'guest'
+// loginCount = 0
+// isActive = true (false was replaced!)
+```
+
+### Strict mode example
+
+```php
+class Config
+{
+    public function __construct(
+        #[CastDefault(default: 10, strict: true)]
+        public int $maxRetries,
+        
+        #[CastDefault(default: true, strict: true)]
+        public bool $enableLogging
+    ) {}
+}
+
+$config = $mapper->map([
+    'maxRetries' => 0,      // Preserved as 0
+    'enableLogging' => false // Preserved as false
+], Config::class);
+
+// Result:
+// maxRetries = 0 (not replaced)
+// enableLogging = false (not replaced)
+```
+
+### Handling null values
+
+```php
+$config = $mapper->map([
+    'maxRetries' => null,
+    'enableLogging' => null
+], Config::class);
+
+// Result:
+// maxRetries = 10 (null replaced)
+// enableLogging = true (null replaced)
+```
+
+## Implementation details
+
+**Location**: `/home/daytona/workspace/source/src/Attribute/Cast/CastDefault.php:23`
+
+The caster implements the `CastInterface` and can be applied to constructor parameters and class properties via PHP attributes.
+
+**Attribute target**: `Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY`

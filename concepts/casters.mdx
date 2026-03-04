@@ -1,0 +1,413 @@
+---
+title: Casters
+description: Transform mapped values with Remap's casting system
+---
+
+Casters transform values after they're extracted from the source. They implement the `CastInterface` and are applied after mapping attributes.
+
+## Overview
+
+The casting system allows you to:
+
+- Convert data types (e.g., DateTime to string)
+- Provide default values for missing data
+- Transform nested objects and arrays
+- Apply domain-specific transformations
+- Compose multiple transformations
+
+### Execution order
+
+Casters always run **after** mapping:
+
+1. **Map**: Extract value from source using `MapProperty` or `MapGetter`
+2. **Cast**: Transform the extracted value using caster attributes
+
+```php
+#[MapProperty(source: 'publishedAt')]  // 1. Extract DateTime object
+#[CastDateTime]                         // 2. Convert to ISO string
+public string $publishedAt;
+```
+
+<Info>
+Both ConstructorMapper and PropertyMapper enforce this ordering to ensure casters receive the extracted value, not the source container.
+</Info>
+
+## Built-in casters
+
+Remap includes several useful casters out of the box.
+
+### CastDateTime
+
+Converts `DateTimeInterface` objects or date strings to formatted strings.
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[ConstructorMapper]
+class EventResource
+{
+    public function __construct(
+        #[MapProperty(source: 'startTime')]
+        #[CastDateTime]
+        public string $startTime  // ISO-8601 formatted string
+    ) {}
+}
+```
+
+**Behavior:**
+- Accepts `DateTimeInterface` instances and converts them using `DateTime::ATOM` format
+- Accepts date strings and parses them before formatting
+- Returns `null` for non-date, non-string values
+
+**Custom format:**
+
+```php
+#[CastDateTime(format: 'Y-m-d')]
+public string $date;  // '2024-03-15'
+```
+
+### CastDefault
+
+Provides default values when the mapped value is `null` or empty.
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDefault;
+
+#[PropertyMapper]
+class UserResource
+{
+    #[MapProperty(source: 'nickname')]
+    #[CastDefault(default: 'Anonymous')]
+    public string $nickname;
+    
+    #[MapProperty(source: 'status')]
+    #[CastDefault(default: 'active', strict: true)]
+    public string $status;
+}
+```
+
+**Parameters:**
+- `default`: The value to return when input is empty
+- `strict`: Controls what counts as "empty"
+  - `true`: Only `null` triggers the default
+  - `false` (default): `null`, `''`, `0`, and `false` trigger the default
+
+**Examples:**
+
+```php
+// Strict mode: only null is replaced
+#[CastDefault(default: 'N/A', strict: true)]
+public string $field;
+// null → 'N/A'
+// '' → ''
+// 0 → 0
+
+// Non-strict mode: all empty values replaced
+#[CastDefault(default: 'N/A', strict: false)]
+public string $field;
+// null → 'N/A'
+// '' → 'N/A'
+// 0 → 'N/A'
+// false → 'N/A'
+```
+
+### CastTransformer
+
+Maps nested objects and arrays by delegating them back to the mapping engine.
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+class NodeEntity
+{
+    public function __construct(
+        public string $name,
+        public ?NodeEntity $parent = null
+    ) {}
+}
+
+#[ConstructorMapper]
+class NodeResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+        
+        #[MapProperty(source: 'parent')]
+        #[CastTransformer]
+        public ?NodeResource $parent = null
+    ) {}
+}
+```
+
+**Behavior:**
+- Returns `null` for `null` input
+- Returns scalar values (string, int, float, bool) unchanged
+- Maps objects and arrays using the Engine's bindings
+- Uses the parameter/property type hint to determine the target type (if available)
+- Reuses already-mapped instances to preserve object identity
+- Guards against infinite recursion in circular references
+
+**Recursion handling:**
+
+```php
+$parent = new NodeEntity('root');
+$child = new NodeEntity('child', $parent);
+$parent->parent = $child; // Circular reference
+
+$mapper->bind(NodeEntity::class, NodeResource::class);
+$result = $mapper->map($parent);
+// CastTransformer detects the cycle and returns the mapped instance
+```
+
+<Note>
+CastTransformer maintains a casting stack in the context to detect and prevent infinite recursion.
+</Note>
+
+### CastIterable
+
+Applies another caster to each item in an iterable.
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[ConstructorMapper]
+class CalendarResource
+{
+    public function __construct(
+        #[MapProperty(source: 'eventDates')]
+        #[CastIterable(class: CastDateTime::class)]
+        public array $eventDates  // Array of ISO strings
+    ) {}
+}
+```
+
+**Parameters:**
+- `class`: The caster class name to apply to each item
+- `args`: Optional constructor arguments for the caster
+
+**Composing with CastTransformer:**
+
+```php
+class ParentEntity
+{
+    public function __construct(public array $children) {}
+}
+
+class ChildEntity
+{
+    public function __construct(public string $name) {}
+}
+
+#[PropertyMapper]
+class ChildResource
+{
+    #[MapProperty(source: 'name')]
+    public string $name;
+}
+
+#[PropertyMapper]
+class ParentResource
+{
+    #[MapProperty(source: 'children')]
+    #[CastIterable(class: CastTransformer::class)]
+    public array $children;  // Array of ChildResource
+}
+
+$mapper->bind(ChildEntity::class, ChildResource::class);
+$mapper->bind(ParentEntity::class, ParentResource::class);
+```
+
+<Tip>
+Combining CastIterable with CastTransformer is the standard pattern for mapping arrays of nested objects.
+</Tip>
+
+## Creating custom casters
+
+Implement `CastInterface` to create your own casters.
+
+### CastInterface
+
+```php
+interface CastInterface
+{
+    public function cast(
+        mixed $value,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed;
+}
+```
+
+### Simple example
+
+A caster that converts strings to uppercase:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastUppercase implements CastInterface
+{
+    public function cast(
+        mixed $value,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed {
+        if ($value === null) {
+            return null;
+        }
+        
+        return strtoupper((string)$value);
+    }
+}
+```
+
+Usage:
+
+```php
+#[PropertyMapper]
+class ProductResource
+{
+    #[MapProperty(source: 'sku')]
+    #[CastUppercase]
+    public string $sku;  // Will be uppercase
+}
+```
+
+### Configurable caster
+
+A caster with constructor parameters:
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastAppendSuffix implements CastInterface
+{
+    public function __construct(private string $suffix = '')
+    {
+    }
+    
+    public function cast(
+        mixed $value,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed {
+        if ($value === null) {
+            return null;
+        }
+        
+        return (string)$value . $this->suffix;
+    }
+}
+```
+
+Usage:
+
+```php
+#[MapProperty(source: 'username')]
+#[CastAppendSuffix(suffix: '@example.com')]
+public string $email;
+```
+
+### Context-aware caster
+
+A caster that reads from the context:
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastCurrency implements CastInterface
+{
+    public function cast(
+        mixed $value,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed {
+        $currency = $context->get('currency', 'USD');
+        return number_format((float)$value, 2) . ' ' . $currency;
+    }
+}
+```
+
+Usage:
+
+```php
+$mapper->withContext('currency', 'EUR');
+$resource = $mapper->map($entity);
+// Prices will be formatted as "123.45 EUR"
+```
+
+## Best practices
+
+### Keep casters pure
+
+Casters should be deterministic and free of side effects:
+
+```php
+// Good: pure transformation
+public function cast(mixed $value, ...): mixed
+{
+    return strtoupper($value);
+}
+
+// Bad: side effects
+public function cast(mixed $value, ...): mixed
+{
+    $this->logger->info('Casting value');  // Don't do this
+    file_put_contents('log.txt', $value);  // Don't do this
+    return $value;
+}
+```
+
+### Handle null gracefully
+
+```php
+public function cast(mixed $value, ...): mixed
+{
+    if ($value === null) {
+        return null; // or a sensible default
+    }
+    
+    // Your transformation
+}
+```
+
+### Use type hints
+
+Leverage parameter type hints on the target to inform caster behavior:
+
+```php
+public function cast(
+    mixed $value,
+    ContextInterface $context,
+    MappingTarget $mappingTarget
+): mixed {
+    // $mappingTarget->type contains the parameter/property type
+    if ($mappingTarget->type === 'array') {
+        // Handle array case
+    }
+    
+    return $value;
+}
+```
+
+### Compose casters
+
+Combine simple casters for complex transformations:
+
+```php
+#[MapProperty(source: 'price')]
+#[CastDefault(default: 0)]
+#[CastCurrency]
+public string $price;
+// 1. MapProperty extracts the value
+// 2. CastDefault provides 0 if missing
+// 3. CastCurrency formats with currency symbol
+```
+
+<Note>
+Casters are applied in the order they appear in the code. Design your casters to work well in composition.
+</Note>

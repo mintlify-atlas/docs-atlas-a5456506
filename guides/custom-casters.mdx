@@ -1,0 +1,355 @@
+---
+title: Custom casters
+description: Implement CastInterface to create custom value transformations during mapping
+---
+
+Casters are the transformation layer in Remap. They implement `CastInterface` and transform values after they're extracted from the source but before they're assigned to the target. Custom casters let you build application-specific transformations while keeping your mapping logic clean and reusable.
+
+## How casters work
+
+Casters run after mapping attributes extract a value:
+
+1. `MapProperty` or `MapGetter` extracts a value from the source
+2. Remap passes that value to any `CastInterface` attributes
+3. The caster transforms the value
+4. The transformed value is assigned to the target parameter or property
+
+<Note>
+Casters operate on extracted values, not on the source container. They receive the specific value to transform, not the entire source object.
+</Note>
+
+## Implementing CastInterface
+
+A caster is a PHP attribute that implements `CastInterface`. Here's the interface:
+
+```php
+namespace Luimedi\Remap\Attribute\Cast;
+
+use Luimedi\Remap\ContextInterface;
+
+interface CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context): mixed;
+}
+```
+
+The `cast()` method:
+- Receives the extracted value and the mapping context
+- Returns the transformed value
+- Can return any type (the same type, a different type, or null)
+
+## Basic custom caster example
+
+Let's create a simple caster that appends " Aoy!" to a string:
+
+```php
+namespace App\Cast;
+
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class AppendAoy implements CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return (string)$value . ' Aoy!';
+    }
+}
+```
+
+<Steps>
+  <Step title="Add the Attribute annotation">
+    The `#[Attribute]` annotation tells PHP this is a PHP attribute. Use `TARGET_PARAMETER | TARGET_PROPERTY` to allow usage on both constructor parameters and class properties.
+  </Step>
+
+  <Step title="Implement CastInterface">
+    Your class must implement the `cast()` method from `CastInterface`.
+  </Step>
+
+  <Step title="Handle null values">
+    Always consider null values in your logic. Return null if the input is null, unless your transformation explicitly needs to handle nulls differently.
+  </Step>
+
+  <Step title="Transform and return">
+    Apply your transformation logic and return the result. The return type can be different from the input type.
+  </Step>
+</Steps>
+
+## Using a custom caster
+
+Once defined, use your caster like any built-in caster:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use App\Cast\AppendAoy;
+
+class MessageInput
+{
+    public function __construct(
+        public string $text
+    ) {}
+}
+
+#[ConstructorMapper]
+class MessageResource
+{
+    public function __construct(
+        #[MapProperty(source: 'text')]
+        #[AppendAoy]
+        public string $text
+    ) {}
+}
+
+$mapper = new Mapper();
+$mapper->bind(MessageInput::class, MessageResource::class);
+
+$input = new MessageInput('Hello');
+$output = $mapper->map($input);
+
+echo $output->text; // "Hello Aoy!"
+```
+
+## Configurable casters
+
+Casters can accept constructor parameters for configuration:
+
+```php
+namespace App\Cast;
+
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class Append implements CastInterface
+{
+    public function __construct(
+        private string $suffix
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return (string)$value . $this->suffix;
+    }
+}
+```
+
+Usage:
+
+```php
+#[ConstructorMapper]
+class MessageResource
+{
+    public function __construct(
+        #[MapProperty(source: 'text')]
+        #[Append(suffix: '!!!')]
+        public string $text
+    ) {}
+}
+
+// "Hello" becomes "Hello!!!"
+```
+
+## Accessing the context
+
+The `ContextInterface` parameter gives you access to runtime data:
+
+```php
+namespace App\Cast;
+
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class ConditionalUpperCase implements CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        // Check context for a flag
+        $shouldTransform = $context->get('uppercase', false);
+
+        if ($shouldTransform) {
+            return strtoupper((string)$value);
+        }
+
+        return (string)$value;
+    }
+}
+```
+
+Usage with context:
+
+```php
+$mapper = new Mapper();
+$mapper->withContext('uppercase', true);
+
+$output = $mapper->map($input);
+// Text will be uppercased because context flag is set
+```
+
+## Type transformation examples
+
+### String to array
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class SplitString implements CastInterface
+{
+    public function __construct(
+        private string $delimiter = ','
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null || $value === '') {
+            return [];
+        }
+
+        return explode($this->delimiter, (string)$value);
+    }
+}
+
+// "apple,banana,orange" becomes ["apple", "banana", "orange"]
+```
+
+### Number formatting
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class FormatCurrency implements CastInterface
+{
+    public function __construct(
+        private string $currency = 'USD',
+        private int $decimals = 2
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $formatted = number_format((float)$value, $this->decimals);
+        return $this->currency . ' ' . $formatted;
+    }
+}
+
+// 1234.5 becomes "USD 1,234.50"
+```
+
+### Enum conversion
+
+```php
+enum Status: string
+{
+    case Active = 'active';
+    case Inactive = 'inactive';
+}
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastEnum implements CastInterface
+{
+    public function __construct(
+        private string $enumClass
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        // Handle backed enums
+        if (is_string($value) && enum_exists($this->enumClass)) {
+            return $this->enumClass::from($value);
+        }
+
+        return $value;
+    }
+}
+
+// Usage:
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapProperty(source: 'status')]
+        #[CastEnum(enumClass: Status::class)]
+        public Status $status
+    ) {}
+}
+```
+
+## Chaining casters
+
+You can apply multiple casters to the same property. They run in order:
+
+```php
+#[ConstructorMapper]
+class ProductResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        #[Trim]           // First: trim whitespace
+        #[UpperCase]      // Then: convert to uppercase
+        #[Append('!')]    // Finally: append exclamation
+        public string $name
+    ) {}
+}
+
+// "  widget  " becomes "WIDGET!"
+```
+
+## Best practices
+
+<Accordion title="Keep casters simple and focused">
+  Each caster should do one thing well. Compose multiple casters rather than creating complex, multi-purpose casters.
+</Accordion>
+
+<Accordion title="Handle null values explicitly">
+  Always consider how your caster should handle null. Most casters should return null when receiving null, unless you have a specific reason to transform it.
+</Accordion>
+
+<Accordion title="Make casters deterministic">
+  Casters should produce the same output for the same input. Avoid side effects like database calls or API requests. Use the context for runtime configuration instead.
+</Accordion>
+
+<Accordion title="Document expected input types">
+  While casters receive mixed types, document what types they expect and handle unexpected types gracefully (return null or the original value).
+</Accordion>
+
+<Accordion title="Use constructor parameters for configuration">
+  If your caster needs options, accept them in the constructor rather than hard-coding values. This makes casters reusable.
+</Accordion>
+
+<Accordion title="Validate and fail safely">
+  If a transformation can't be performed, consider returning null or the original value rather than throwing exceptions. Exceptions should be reserved for truly exceptional cases.
+</Accordion>
+
+## Built-in casters reference
+
+Remap includes several built-in casters:
+
+- `CastDateTime` - Converts DateTime objects to ISO-8601 strings
+- `CastDefault` - Provides default values for null or empty values
+- `CastTransformer` - Recursively maps nested objects
+- `CastIterable` - Applies another caster to each item in an array
+
+Refer to the [nested objects](/guides/nested-objects) and [collections](/guides/collections) guides for details on `CastTransformer` and `CastIterable`.

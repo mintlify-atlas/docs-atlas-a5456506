@@ -1,0 +1,243 @@
+---
+title: Mappers
+description: Understanding ConstructorMapper and PropertyMapper for building target instances
+---
+
+Mappers are class-level attributes that control how Remap creates and populates target instances. Remap provides two built-in mappers: `ConstructorMapper` and `PropertyMapper`.
+
+## ConstructorMapper
+
+The `ConstructorMapper` attribute instructs Remap to build the target instance by mapping values to constructor parameters.
+
+### Basic usage
+
+Apply `#[ConstructorMapper]` to your target class and annotate constructor parameters with mapping and casting attributes:
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+        
+        #[MapProperty(source: 'author')]
+        public string $author,
+        
+        #[MapProperty(source: 'publishedAt')]
+        #[CastDateTime]
+        public string $publishedAt
+    ) {}
+}
+```
+
+### When to use ConstructorMapper
+
+ConstructorMapper is ideal for:
+
+- **Immutable objects**: Value objects or DTOs where all properties are set in the constructor
+- **Required dependencies**: When you need to enforce that certain values are always provided
+- **Promoted properties**: Modern PHP code using constructor property promotion
+- **Type safety**: Constructor type hints provide compile-time guarantees
+
+<Info>
+ConstructorMapper works perfectly with PHP 8+ constructor property promotion, where parameters automatically become properties.
+</Info>
+
+### How it works
+
+When the Engine encounters a class with `ConstructorMapper`, it:
+
+1. Reflects on the constructor parameters
+2. For each parameter, finds mapping attributes (`MapProperty`, `MapGetter`)
+3. Extracts values from the source using those attributes
+4. Applies any caster attributes to transform the values
+5. Calls the constructor with the mapped parameter values
+
+### Handling recursion
+
+For recursive mappings, ConstructorMapper has special handling:
+
+- If a placeholder instance already exists (created by the Engine for circular references), ConstructorMapper populates that instance instead of creating a new one
+- It uses reflection to set parameter values on the existing instance
+- For non-public properties, it uses a bound closure to bypass visibility restrictions
+
+```php
+#[ConstructorMapper]
+class NodeResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+        
+        #[MapProperty(source: 'parent')]
+        #[CastTransformer]
+        public ?NodeResource $parent = null
+    ) {}
+}
+```
+
+### Parameter requirements
+
+<Note>
+All constructor parameters annotated with mapping attributes must have corresponding values in the source, unless the parameter has a default value or is nullable.
+</Note>
+
+If a required parameter cannot be mapped, Remap will throw an `InvalidArgumentException`.
+
+## PropertyMapper
+
+The `PropertyMapper` attribute instructs Remap to map values to public properties on the target class.
+
+### Basic usage
+
+Apply `#[PropertyMapper]` to your target class and annotate public properties:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[PropertyMapper]
+class ArticleResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+    
+    #[MapProperty(source: 'body')]
+    public string $body;
+    
+    #[MapProperty(source: 'publishedAt')]
+    #[CastDateTime]
+    public string $publishedAt;
+}
+```
+
+### When to use PropertyMapper
+
+PropertyMapper is ideal for:
+
+- **Mutable DTOs**: Data transfer objects that may be modified after creation
+- **Optional fields**: When many properties are optional or have defaults
+- **Legacy code**: Working with existing classes that don't use constructor injection
+- **Simple structures**: Plain data containers without complex initialization logic
+
+### How it works
+
+When the Engine encounters a class with `PropertyMapper`, it:
+
+1. Creates an instance using the default constructor (or uses an existing placeholder)
+2. Reflects on all public properties
+3. For each property, collects and sorts attributes (mapping before casting)
+4. Extracts values using mapping attributes, then transforms using casters
+5. Sets the final value directly on the property
+
+### Attribute ordering
+
+PropertyMapper explicitly sorts attributes to ensure correct execution order:
+
+```php
+usort($validAttributes, function ($a, $b) {
+    if ($a instanceof CastInterface && $b instanceof MapInterface) {
+        return 1; // Casts after Maps
+    } elseif ($a instanceof MapInterface && $b instanceof CastInterface) {
+        return -1; // Maps before Casts
+    }
+    return 0;
+});
+```
+
+This guarantees that values are extracted from the source before being transformed.
+
+<Tip>
+PropertyMapper only processes public properties. If you need to map to private or protected properties, use ConstructorMapper instead.
+</Tip>
+
+## Using both together
+
+You can combine `ConstructorMapper` and `PropertyMapper` on the same class for maximum flexibility:
+
+```php
+#[ConstructorMapper]
+#[PropertyMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapProperty(source: 'id')]
+        public int $id,
+        
+        #[MapProperty(source: 'username')]
+        public string $username
+    ) {}
+    
+    #[MapProperty(source: 'profile.bio')]
+    public ?string $bio = null;
+    
+    #[MapProperty(source: 'lastLoginAt')]
+    #[CastDateTime]
+    public ?string $lastLogin = null;
+}
+```
+
+### Execution order
+
+When both mappers are present:
+
+1. **ConstructorMapper** runs first, creating the instance with required values
+2. **PropertyMapper** runs second, assigning optional or additional fields
+
+This allows you to:
+
+- Use constructor mapping for required, immutable core values
+- Use property mapping for optional or later-assigned fields
+- Keep the benefits of both approaches in a single class
+
+<Info>
+Both mappers implement `TransformerInterface`, so the Engine executes them in the order it discovers them on the class. By convention, list ConstructorMapper first.
+</Info>
+
+## Creating custom mappers
+
+You can create custom mappers by implementing `TransformerInterface`:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\TransformerInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_CLASS)]
+class CustomMapper implements TransformerInterface
+{
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed {
+        // $target is either a class name (string) or an existing instance
+        $instance = is_string($target) ? new $target() : $target;
+        
+        // Your custom mapping logic here
+        
+        return $instance;
+    }
+}
+```
+
+### Transformer contract
+
+A transformer must:
+
+- Accept the source object, target (string or object), context, and mapping target
+- Return a concrete instance of the target type
+- Be deterministic and free of side effects
+- Handle both new instances and existing placeholders (for recursion)
+
+<Note>
+Custom transformers give you complete control over instance creation while still leveraging Remap's attribute system for mapping and casting.
+</Note>

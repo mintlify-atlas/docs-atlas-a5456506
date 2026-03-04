@@ -1,0 +1,145 @@
+---
+title: CastInterface
+description: Interface for implementing custom cast transformations on property values
+---
+
+## Overview
+
+The `CastInterface` defines the contract for implementing custom cast transformations. Classes implementing this interface can be used as attributes on properties or parameters to transform values during the mapping process.
+
+<Info>
+Cast transformations are applied **after** mapping attributes (like `MapProperty` or `MapGetter`). Multiple casts can be chained on a single property.
+</Info>
+
+## Interface definition
+
+```php
+namespace Luimedi\Remap\Attribute\Cast;
+
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+interface CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context, MappingTarget $mappingTarget): mixed;
+}
+```
+
+## Method signature
+
+### cast()
+
+Transforms the input value into the desired output format.
+
+<ParamField path="value" type="mixed">
+  The value to be cast. This is typically the value retrieved from the source object.
+</ParamField>
+
+<ParamField path="context" type="ContextInterface">
+  The mapping context providing access to the mapper and additional runtime information.
+</ParamField>
+
+<ParamField path="mappingTarget" type="MappingTarget">
+  Information about the target property, including its name and type.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The transformed value to be assigned to the target property.
+</ResponseField>
+
+## Example implementations
+
+### Basic cast implementation
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastDateTime implements CastInterface
+{
+    public function __construct(protected ?string $format = DateTime::ATOM)
+    {
+    }
+
+    public function cast(mixed $value, ContextInterface $context, MappingTarget $mappingTarget): mixed
+    {
+        if ($value instanceof DateTimeInterface) {
+            return $value->format(DateTime::ATOM);
+        }
+
+        if (is_string($value)) {
+            $date = new DateTime($value);
+            return $date->format(DateTime::ATOM);
+        }
+
+        return null;
+    }
+}
+```
+
+### Default value cast
+
+```php
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastDefault implements CastInterface
+{
+    public function __construct(
+        protected mixed $default = null,
+        protected bool $strict = false
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context, MappingTarget $mappingTarget): mixed
+    {
+        if ($this->strict) {
+            if (is_null($value)) {
+                return $this->default;
+            }
+            return $value;
+        }
+
+        if (empty($value)) {
+            return $this->default;
+        }
+        
+        return $value;
+    }
+}
+```
+
+## Usage
+
+Apply cast attributes to properties in your target class:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+use Luimedi\Remap\Attribute\Cast\CastDefault;
+
+#[PropertyMapper]
+class UserDto
+{
+    #[MapProperty('created_at')]
+    #[CastDateTime]
+    public ?string $createdAt;
+
+    #[MapProperty('email')]
+    #[CastDefault(default: 'no-email@example.com')]
+    public string $email;
+}
+```
+
+<Note>
+When multiple attributes are present on a property, **MapInterface** attributes are processed first, followed by **CastInterface** attributes in the order they appear.
+</Note>
+
+## See also
+
+- [TransformerInterface](/api/interfaces/transformer-interface) - For implementing custom object transformers
+- [CastDateTime](/api/casters/cast-datetime) - Built-in date/time caster
+- [CastDefault](/api/casters/cast-default) - Built-in default value caster
+- [CastIterable](/api/casters/cast-iterable) - Built-in collection caster
+- [CastTransformer](/api/casters/cast-transformer) - Built-in object transformer caster

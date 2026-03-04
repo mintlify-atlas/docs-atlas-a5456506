@@ -1,0 +1,304 @@
+---
+title: Recursive mapping
+description: How Remap handles circular references and prevents infinite loops during object mapping
+---
+
+Remap automatically detects and handles recursive object structures, preventing infinite loops when mapping objects that reference themselves or create circular dependency chains.
+
+## The recursion problem
+
+When mapping object graphs, you may encounter structures where objects reference each other:
+
+- Tree nodes with parent/child relationships
+- Linked lists where nodes point to previous/next items
+- Domain models with bidirectional associations (Order → Customer, Customer → Orders)
+- Any graph structure with cycles
+
+Without recursion handling, attempting to map these structures would cause infinite loops and stack overflows.
+
+## How Remap solves recursion
+
+Remap uses two complementary mechanisms to handle recursive structures safely:
+
+1. **Mapping registry** - Tracks source-to-target mappings using object identity
+2. **Casting stack** - Detects recursion during nested `CastTransformer` operations
+
+### Mapping registry
+
+When the `Engine` begins mapping an object, it creates a placeholder instance and stores it in the mapping registry (Engine.php:66-88):
+
+```php
+if (is_object($from)) {
+    $id = spl_object_hash($from);
+    $registry = $context->get('__mapping_registry__', []);
+
+    if (isset($registry[$id])) {
+        // Already mapping this object - return existing instance
+        $instance = $registry[$id];
+    } else {
+        // Create placeholder without calling constructor
+        $instance = $reflectionClass->newInstanceWithoutConstructor();
+        $registry[$id] = $instance;
+        $context->set('__mapping_registry__', $registry);
+    }
+}
+```
+
+This ensures that when the same source object is encountered again during recursive mapping, Remap returns the already-created target instance instead of creating a new one.
+
+### Casting stack for cycle detection
+
+`CastTransformer` maintains a stack of objects currently being transformed (CastTransformer.php:42-54). When it detects a cycle, it returns the already-mapped instance or `null`:
+
+```php
+$stack = $context->get('__casting_stack__', []);
+
+// If we're already casting this source, there is a recursion
+if (in_array($id, $stack, true)) {
+    return $registry[$id] ?? null;
+}
+
+// Mark this source as being cast
+$stack[] = $id;
+$context->set('__casting_stack__', $stack);
+
+try {
+    $type = $targetType ?? $engine->resolve($value, $context);
+    $result = $engine->execute($value, $type, $context);
+} finally {
+    // Always clean up the stack
+    array_pop($stack);
+    $context->set('__casting_stack__', $stack);
+}
+```
+
+## Example: Mapping a circular structure
+
+This example demonstrates mapping a parent-child relationship with a circular reference:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source classes
+class NodeInput
+{
+    public ?NodeInput $parent = null;
+
+    public function __construct(public string $name, ?NodeInput $parent = null)
+    {
+        $this->parent = $parent;
+    }
+}
+
+// Target class with recursive structure
+#[ConstructorMapper]
+class NodeResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+
+        #[MapProperty(source: 'parent')]
+        #[CastTransformer]
+        public ?NodeResource $parent = null
+    ) {}
+}
+
+// Create a circular reference: child → parent → child
+$child = new NodeInput('child');
+$parent = new NodeInput('parent', $child);
+$child->parent = $parent; // Creates the cycle
+
+$mapper = new Mapper();
+$mapper->bind(NodeInput::class, NodeResource::class);
+
+$result = $mapper->map($child);
+
+echo $result->name; // 'child'
+echo $result->parent->name; // 'parent'
+// $result->parent->parent resolves safely without infinite loop
+```
+
+<Info>
+Remap creates instances using `newInstanceWithoutConstructor()` to establish the registry entry before constructor mapping runs. The constructor is then populated by `ConstructorMapper` after the placeholder exists.
+</Info>
+
+## Object identity preservation
+
+The mapping registry uses `spl_object_hash()` to track object identity. This means:
+
+- The same source object always maps to the same target instance
+- Object relationships are preserved in the mapped graph
+- Circular references remain circular (when safe)
+
+```php
+$root = new NodeInput('root');
+$child1 = new NodeInput('child1', $root);
+$child2 = new NodeInput('child2', $root);
+
+// Both children reference the same parent
+$mapped1 = $mapper->map($child1);
+$mapped2 = $mapper->map($child2);
+
+// In separate map() calls, parent objects are different instances
+$mapped1->parent !== $mapped2->parent; // true
+
+// But within a single mapped structure, identity is preserved
+$parent = new NodeInput('parent');
+$child1 = new NodeInput('child1', $parent);
+$child2 = new NodeInput('child2', $parent);
+$container = new ContainerInput([$child1, $child2]);
+
+$mappedContainer = $mapper->map($container);
+// Both mapped children reference the same parent instance
+$mappedContainer->children[0]->parent === $mappedContainer->children[1]->parent; // true
+```
+
+<Note>
+The mapping registry is scoped to a single `map()` call. Each mapping operation gets a fresh registry, so mapping the same source object in different calls produces independent target instances.
+</Note>
+
+## Handling different recursive scenarios
+
+### Simple cycles
+
+Direct circular references (A → B → A) are handled transparently:
+
+```php
+$nodeA = new NodeInput('A');
+$nodeB = new NodeInput('B', $nodeA);
+$nodeA->parent = $nodeB;
+
+$mapped = $mapper->map($nodeA);
+// Safely mapped with preserved circular reference
+```
+
+### Deep recursion
+
+Long chains work equally well:
+
+```php
+// A → B → C → D → A
+$a = new NodeInput('A');
+$b = new NodeInput('B', $a);
+$c = new NodeInput('C', $b);
+$d = new NodeInput('D', $c);
+$a->parent = $d;
+
+$mapped = $mapper->map($a);
+// Handles the cycle regardless of depth
+```
+
+### Arrays with recursive elements
+
+Combine `CastIterable` with `CastTransformer` to map collections containing recursive structures:
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+
+class TreeInput
+{
+    public function __construct(
+        public string $name,
+        public array $children = []
+    ) {}
+}
+
+#[ConstructorMapper]
+class TreeResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+
+        #[MapProperty(source: 'children')]
+        #[CastIterable(class: CastTransformer::class)]
+        public array $children = []
+    ) {}
+}
+
+$root = new TreeInput('root');
+$child1 = new TreeInput('child1');
+$child2 = new TreeInput('child2');
+$root->children = [$child1, $child2];
+// Even if children reference root, it's handled safely
+
+$mapped = $mapper->map($root);
+```
+
+## When recursion returns null
+
+In some cases, `CastTransformer` may return `null` when encountering recursion:
+
+- If the source object hasn't been fully mapped yet
+- If a cycle is detected before the target instance is created
+
+This is intentional to prevent infinite loops. Design your target classes to accept nullable recursive properties:
+
+```php
+public ?NodeResource $parent = null; // Nullable to handle cycles
+```
+
+## Testing recursive mappings
+
+When testing, verify that cycles don't cause infinite loops and that object identity is preserved:
+
+```php
+public function testRecursiveMappingPreservesIdentity(): void
+{
+    $parent = new NodeInput('parent');
+    $child1 = new NodeInput('child1', $parent);
+    $child2 = new NodeInput('child2', $parent);
+    
+    $container = new ContainerInput([$child1, $child2]);
+    $mapped = $mapper->map($container);
+    
+    // Both children should reference the same parent instance
+    $this->assertSame(
+        $mapped->children[0]->parent,
+        $mapped->children[1]->parent
+    );
+}
+
+public function testCircularReferenceDoesNotLoop(): void
+{
+    $child = new NodeInput('child');
+    $parent = new NodeInput('parent', $child);
+    $child->parent = $parent; // Create cycle
+    
+    $mapped = $mapper->map($child);
+    
+    // Should complete without infinite loop
+    $this->assertInstanceOf(NodeResource::class, $mapped);
+    $this->assertInstanceOf(NodeResource::class, $mapped->parent);
+}
+```
+
+## Performance considerations
+
+<Tip>
+**Registry overhead is minimal:**
+
+- Registry uses `spl_object_hash()` for O(1) lookups
+- Registry is cleared after each `map()` call
+- Placeholder instances are created only once per unique source object
+</Tip>
+
+<Warning>
+**Avoid excessive nesting:**
+
+While Remap handles recursion safely, extremely deep object graphs (thousands of levels) may still approach PHP's stack limits. Design domain models with reasonable nesting depths.
+</Warning>
+
+## Implementation details
+
+The recursion-handling logic is split across:
+
+- **Engine.php** (lines 73-88, 101-106): Manages the mapping registry
+- **CastTransformer.php** (lines 34-64): Implements the casting stack
+- **Context** stores registry and stack under `__mapping_registry__` and `__casting_stack__` keys
+
+Both mechanisms work together to ensure safe, cycle-aware mapping without requiring any special configuration from library users.

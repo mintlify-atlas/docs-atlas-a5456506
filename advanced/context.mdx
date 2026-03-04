@@ -1,0 +1,243 @@
+---
+title: Context
+description: Pass runtime data through the mapping process using the Context object
+---
+
+The `Context` object is a key/value container that carries auxiliary information through the mapping process. It allows resolvers and casters to access runtime data without polluting source objects or relying on global state.
+
+## What is Context?
+
+`Context` implements `ContextInterface` and provides a simple API for storing and retrieving data during mapping. The context is passed to:
+
+- Dynamic resolver callables (see [Dynamic binding](/advanced/dynamic-binding))
+- Cast implementations via `CastInterface`
+- Transformer implementations via `TransformerInterface`
+
+This enables mapping logic to make decisions based on runtime conditions, feature flags, user permissions, or any other contextual information.
+
+## Setting context values
+
+There are two ways to add context data: globally on the mapper instance, or per-call when invoking `map()`.
+
+### Global context with `withContext()`
+
+Use `withContext()` to add values that should be available to all mapping operations performed by a mapper instance:
+
+```php
+use Luimedi\Remap\Mapper;
+
+$mapper = new Mapper();
+$mapper->withContext('tenant_id', 'acme-corp');
+$mapper->withContext('feature_flags', ['new_format' => true]);
+
+// These context values are now available in all mappings
+$result = $mapper->map($source);
+```
+
+Global context is useful for:
+- Application-wide configuration
+- User session data
+- Feature flags
+- Service instances or factories
+
+### Per-call context with `map()`
+
+Pass an associative array as the second argument to `map()` to provide context data for a specific mapping operation:
+
+```php
+$result = $mapper->map($source, [
+    'request_id' => '12345',
+    'locale' => 'es_ES',
+]);
+```
+
+Per-call context is merged with the mapper's global context, with per-call values taking precedence. This is useful for:
+- Request-specific data
+- One-off overrides
+- Testing with different configurations
+
+## Accessing context values
+
+Use the `get()` method to retrieve context values. Provide an optional default value for missing keys:
+
+```php
+$mapper->bind(ProductInput::class, function($from, $context) {
+    $locale = $context->get('locale', 'en_US');
+    $isPreview = $context->get('preview_mode', false);
+    
+    return $isPreview ? PreviewProductResource::class : ProductResource::class;
+});
+```
+
+## Complete example
+
+This example shows how context enables different mapping behavior based on user roles:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+class OrderInput
+{
+    public function __construct(
+        public string $id,
+        public float $total,
+        public float $cost // Internal data
+    ) {}
+}
+
+#[ConstructorMapper]
+class PublicOrderResource
+{
+    public function __construct(
+        #[MapProperty(source: 'id')]
+        public string $id,
+        #[MapProperty(source: 'total')]
+        public float $total
+    ) {}
+}
+
+#[ConstructorMapper]
+class AdminOrderResource
+{
+    public function __construct(
+        #[MapProperty(source: 'id')]
+        public string $id,
+        #[MapProperty(source: 'total')]
+        public float $total,
+        #[MapProperty(source: 'cost')]
+        public float $cost,
+        public float $profit
+    ) {
+        $this->profit = $this->total - $this->cost;
+    }
+}
+
+$mapper = new Mapper();
+
+// Dynamic resolver checks context for user role
+$mapper->bind(OrderInput::class, function($from, $context) {
+    $role = $context->get('user_role', 'guest');
+    return $role === 'admin' ? AdminOrderResource::class : PublicOrderResource::class;
+});
+
+$order = new OrderInput('ORD-001', 99.99, 45.00);
+
+// Map for regular user
+$publicView = $mapper->map($order, ['user_role' => 'user']);
+// Result: PublicOrderResource (no cost/profit data)
+
+// Map for admin user
+$adminView = $mapper->map($order, ['user_role' => 'admin']);
+// Result: AdminOrderResource (includes cost and calculated profit)
+```
+
+## Context in custom casters
+
+Custom casters receive the context as their second parameter, allowing transformation logic to vary based on runtime data:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class CastCurrency implements CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context, MappingTarget $mappingTarget): mixed
+    {
+        $currency = $context->get('currency', 'USD');
+        $locale = $context->get('locale', 'en_US');
+        
+        $formatter = new \NumberFormatter($locale, \NumberFormatter::CURRENCY);
+        return $formatter->formatCurrency($value, $currency);
+    }
+}
+```
+
+Usage:
+
+```php
+$mapper->withContext('currency', 'EUR');
+$mapper->withContext('locale', 'de_DE');
+
+$result = $mapper->map($product);
+// Prices formatted as EUR in German locale
+```
+
+## Context scope and lifecycle
+
+<Info>
+**Context is created fresh for each mapping operation:**
+
+- The mapper's global context is never modified during a mapping call
+- Each `map()` call receives a new `Context` instance
+- Per-call data is merged with global context using `array_merge()`
+- Changes to context during mapping don't leak across calls
+</Info>
+
+## Reserved context keys
+
+Remap uses internal context keys prefixed with double underscores. Avoid using these in your own code:
+
+- `__engine__` - The `EngineInterface` instance
+- `__mapping_registry__` - Registry for recursive mapping (see [Recursive mapping](/advanced/recursive-mapping))
+- `__casting_stack__` - Stack for detecting infinite recursion
+
+<Warning>
+Do not set or modify context keys starting with `__` as they are reserved for internal use.
+</Warning>
+
+## Best practices
+
+<Tip>
+**Context guidelines:**
+
+- Use context for decisions, not for data transformation
+- Keep context values serializable (avoid closures or resources)
+- Provide sensible defaults when calling `get()`
+- Document which context keys your custom casters/resolvers expect
+- Avoid storing large objects; use references or factories instead
+</Tip>
+
+## ArrayAccess support
+
+Context implements `ArrayAccess`, so you can use array syntax as an alternative to method calls:
+
+```php
+// Array-style access
+$context['locale'] = 'fr_FR';
+$locale = $context['locale'];
+
+// Equivalent to:
+$context->set('locale', 'fr_FR');
+$locale = $context->get('locale');
+```
+
+## Testing with context
+
+Context makes testing mapping behavior straightforward by allowing you to inject test-specific values:
+
+```php
+public function testAdminMapping(): void
+{
+    $mapper = new Mapper();
+    $mapper->bind(OrderInput::class, function($from, $context) {
+        return $context->get('user_role') === 'admin'
+            ? AdminOrderResource::class
+            : PublicOrderResource::class;
+    });
+    
+    $order = new OrderInput('ORD-001', 99.99, 45.00);
+    
+    // Test admin path
+    $result = $mapper->map($order, ['user_role' => 'admin']);
+    $this->assertInstanceOf(AdminOrderResource::class, $result);
+    
+    // Test regular user path
+    $result = $mapper->map($order, ['user_role' => 'user']);
+    $this->assertInstanceOf(PublicOrderResource::class, $result);
+}
+```

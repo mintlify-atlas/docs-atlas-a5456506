@@ -1,0 +1,376 @@
+---
+title: Mapping attributes
+description: Using MapProperty and MapGetter to extract values from source objects
+---
+
+Mapping attributes are responsible for extracting values from source objects. Remap provides two built-in mapping attributes: `MapProperty` and `MapGetter`.
+
+## MapProperty
+
+The `MapProperty` attribute extracts values from source objects using dot-notation paths. It works with both arrays and objects.
+
+### Basic usage
+
+Apply `MapProperty` to constructor parameters or public properties:
+
+```php
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[PropertyMapper]
+class BookResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+    
+    #[MapProperty(source: 'author')]
+    public string $author;
+}
+```
+
+### Dot-notation for nested values
+
+Use dot-notation to traverse nested structures:
+
+```php
+class AuthorData
+{
+    public array $author = [
+        'name' => 'J.R.R. Tolkien',
+        'country' => 'England'
+    ];
+}
+
+#[PropertyMapper]
+class BookResource
+{
+    #[MapProperty(source: 'author.name')]
+    public string $authorName;
+    
+    #[MapProperty(source: 'author.country')]
+    public string $authorCountry;
+}
+```
+
+<Info>
+MapProperty uses Remap's `Data::get()` helper internally, which handles both array access and object property access seamlessly.
+</Info>
+
+### Automatic name resolution
+
+If you omit the `source` parameter, MapProperty defaults to the target parameter or property name:
+
+```php
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        // Will look for 'username' in the source
+        #[MapProperty]
+        public string $username,
+        
+        // Will look for 'email' in the source
+        #[MapProperty]
+        public string $email
+    ) {}
+}
+```
+
+### Working with arrays
+
+MapProperty handles array sources naturally:
+
+```php
+$source = [
+    'user' => [
+        'name' => 'Alice',
+        'role' => 'admin'
+    ]
+];
+
+#[PropertyMapper]
+class UserResource
+{
+    #[MapProperty(source: 'user.name')]
+    public string $name;
+    
+    #[MapProperty(source: 'user.role')]
+    public string $role;
+}
+
+$mapper->bind('type:array', UserResource::class);
+$resource = $mapper->map($source);
+```
+
+### Working with objects
+
+MapProperty also works with object sources:
+
+```php
+class UserEntity
+{
+    public string $username = 'alice';
+    public string $email = 'alice@example.com';
+}
+
+#[PropertyMapper]
+class UserResource
+{
+    #[MapProperty(source: 'username')]
+    public string $name;
+    
+    #[MapProperty(source: 'email')]
+    public string $email;
+}
+```
+
+### Missing values
+
+If a path doesn't exist in the source, MapProperty returns `null`:
+
+```php
+$source = ['title' => 'The Hobbit'];
+// Missing 'author' key
+
+#[PropertyMapper]
+class BookResource
+{
+    #[MapProperty(source: 'title')]
+    public string $title;
+    
+    #[MapProperty(source: 'author')]
+    public ?string $author; // Will be null
+}
+```
+
+<Tip>
+Make your target properties nullable or provide default values when the source data might be incomplete.
+</Tip>
+
+## MapGetter
+
+The `MapGetter` attribute calls a method on the source object to retrieve a value.
+
+### Basic usage
+
+Specify the method name to call:
+
+```php
+use Luimedi\Remap\Attribute\MapGetter;
+
+class BookEntity
+{
+    private string $type = 'fiction';
+    
+    public function getType(): string
+    {
+        return $this->type;
+    }
+}
+
+#[PropertyMapper]
+class BookResource
+{
+    #[MapGetter(source: 'getType')]
+    public string $type;
+}
+```
+
+### Automatic getter resolution
+
+If you omit the `source` parameter, MapGetter tries to find a matching getter method:
+
+1. First, it tries `get{PropertyName}` (e.g., `getType` for a property named `type`)
+2. If that doesn't exist, it tries the property name itself as a method
+
+```php
+class BookEntity
+{
+    public function getCategory(): string
+    {
+        return 'fiction';
+    }
+    
+    public function type(): string
+    {
+        return 'novel';
+    }
+}
+
+#[PropertyMapper]
+class BookResource
+{
+    // Will call getCategory()
+    #[MapGetter]
+    public string $category;
+    
+    // Will call type()
+    #[MapGetter]
+    public string $type;
+}
+```
+
+### Computed values
+
+MapGetter is ideal for extracting computed or derived values:
+
+```php
+class OrderEntity
+{
+    public function __construct(
+        private array $items,
+        private float $taxRate
+    ) {}
+    
+    public function getTotal(): float
+    {
+        $subtotal = array_sum(array_column($this->items, 'price'));
+        return $subtotal * (1 + $this->taxRate);
+    }
+}
+
+#[ConstructorMapper]
+class OrderResource
+{
+    public function __construct(
+        #[MapGetter(source: 'getTotal')]
+        public float $total
+    ) {}
+}
+```
+
+### Error handling
+
+If the method doesn't exist, MapGetter throws an `InvalidArgumentException`:
+
+```php
+// This will throw an exception
+#[MapGetter(source: 'nonexistentMethod')]
+public string $value;
+```
+
+<Note>
+Always ensure the getter method exists on the source object, or use a dynamic resolver to choose a different mapping strategy for sources that don't support it.
+</Note>
+
+## Combining with casters
+
+Mapping attributes work seamlessly with caster attributes. The mapping occurs first, then the caster transforms the extracted value:
+
+```php
+#[ConstructorMapper]
+class EventResource
+{
+    public function __construct(
+        // 1. MapProperty extracts the DateTime object
+        // 2. CastDateTime converts it to an ISO string
+        #[MapProperty(source: 'createdAt')]
+        #[CastDateTime]
+        public string $createdAt,
+        
+        // 1. MapGetter calls getAttendees()
+        // 2. CastIterable + CastTransformer map each attendee
+        #[MapGetter(source: 'getAttendees')]
+        #[CastIterable(class: CastTransformer::class)]
+        public array $attendees
+    ) {}
+}
+```
+
+### Execution order
+
+The order is always:
+
+1. **Map**: Extract the raw value from the source
+2. **Cast**: Transform the value into the desired shape
+
+<Info>
+Both ConstructorMapper and PropertyMapper explicitly enforce this ordering to ensure casters receive the extracted value, not the source container.
+</Info>
+
+## MapInterface
+
+Both MapProperty and MapGetter implement the `MapInterface`:
+
+```php
+interface MapInterface
+{
+    public function map(
+        mixed $from,
+        ContextInterface $context,
+        MappingTarget $target
+    ): mixed;
+}
+```
+
+### Creating custom mapping attributes
+
+You can create custom mapping logic by implementing `MapInterface`:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\MapInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class MapUppercase implements MapInterface
+{
+    public function __construct(private string $source)
+    {
+    }
+    
+    public function map(
+        mixed $from,
+        ContextInterface $context,
+        MappingTarget $target
+    ): mixed {
+        $value = Data::get($from, $this->source);
+        return strtoupper((string)$value);
+    }
+}
+```
+
+Usage:
+
+```php
+#[PropertyMapper]
+class ProductResource
+{
+    #[MapUppercase(source: 'sku')]
+    public string $sku; // Will be uppercase
+}
+```
+
+## Best practices
+
+### Choose the right attribute
+
+- Use **MapProperty** for direct data access (properties, array keys, nested paths)
+- Use **MapGetter** for computed values, business logic, or encapsulated data
+
+### Handle missing data gracefully
+
+```php
+// Make properties nullable when data might be missing
+#[MapProperty(source: 'optional.field')]
+public ?string $field = null;
+
+// Or use CastDefault to provide fallbacks
+#[MapProperty(source: 'nickname')]
+#[CastDefault(default: 'Anonymous')]
+public string $nickname;
+```
+
+### Keep source paths simple
+
+```php
+// Good: simple, clear paths
+#[MapProperty(source: 'user.profile.avatar')]
+
+// Avoid: complex logic should be in custom mappers
+// If you need complex extraction, write a custom MapInterface implementation
+```
+
+<Tip>
+When mapping from external APIs or untrusted sources, validate the extracted values using casters or custom mapping attributes.
+</Tip>

@@ -1,0 +1,134 @@
+---
+title: CastIterable
+description: Apply a caster to each element in an iterable collection
+---
+
+## Overview
+
+The `CastIterable` caster allows you to apply another caster to each element in an array or iterable. This is useful when you need to transform collections of values uniformly.
+
+## Constructor parameters
+
+<ParamField path="class" type="string" required>
+  The fully qualified class name of the caster to apply to each element. Must implement `CastInterface`.
+</ParamField>
+
+<ParamField path="args" type="array" default="[]">
+  An array of arguments to pass to the caster's constructor. These will be unpacked using the spread operator.
+</ParamField>
+
+## Behavior
+
+The `cast()` method:
+
+1. Instantiates the specified caster class with the provided arguments
+2. Iterates over each element in the input value
+3. Applies the caster's `cast()` method to each element
+4. Returns an array of transformed values
+
+<Note>
+  The input value must be iterable (array or object implementing Traversable). Non-iterable values will cause an error.
+</Note>
+
+## Example usage
+
+### Casting an array of dates
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+class EventLog
+{
+    public function __construct(
+        #[CastIterable(class: CastDateTime::class)]
+        public array $timestamps
+    ) {}
+}
+```
+
+```php
+$log = $mapper->map([
+    'timestamps' => [
+        '2024-01-15 10:30:00',
+        '2024-01-16 14:45:00',
+        '2024-01-17 09:00:00'
+    ]
+], EventLog::class);
+
+// Each timestamp is formatted as DateTime::ATOM
+```
+
+### Casting with caster arguments
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDefault;
+
+class UserList
+{
+    public function __construct(
+        #[CastIterable(
+            class: CastDefault::class,
+            args: ['Unknown', true]
+        )]
+        public array $usernames
+    ) {}
+}
+```
+
+```php
+$list = $mapper->map([
+    'usernames' => ['alice', null, 'bob', null, 'charlie']
+], UserList::class);
+
+// Result: ['alice', 'Unknown', 'bob', 'Unknown', 'charlie']
+```
+
+### Nested transformations
+
+```php
+class Product
+{
+    public function __construct(
+        public string $name,
+        public float $price
+    ) {}
+}
+
+class Order
+{
+    public function __construct(
+        #[CastIterable(
+            class: CastTransformer::class
+        )]
+        public array $products
+    ) {}
+}
+```
+
+```php
+$order = $mapper->map([
+    'products' => [
+        ['name' => 'Widget', 'price' => 10.99],
+        ['name' => 'Gadget', 'price' => 25.50],
+        ['name' => 'Doohickey', 'price' => 5.99]
+    ]
+], Order::class);
+
+// Each array element is transformed into a Product object
+```
+
+## Implementation details
+
+**Location**: `/home/daytona/workspace/source/src/Attribute/Cast/CastIterable.php:17`
+
+The caster creates a new instance of the specified caster class for each call, passing the provided arguments to its constructor. It then iterates through the input collection and applies the caster to each element.
+
+**Attribute target**: `Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY`
+
+## Common use cases
+
+- Formatting arrays of dates or timestamps
+- Providing default values for array elements
+- Transforming arrays of data into objects
+- Applying custom validation or transformation logic to collections

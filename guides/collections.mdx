@@ -1,0 +1,334 @@
+---
+title: Collections
+description: Map arrays and iterables with CastIterable to transform each element using a caster
+---
+
+When working with collections of data — arrays of dates, lists of objects, or any iterable — you need to transform each item individually. Remap provides `CastIterable` to apply a caster to every element in a collection.
+
+## How it works
+
+`CastIterable` is a meta-caster that:
+
+1. Receives an iterable (array, iterator, etc.)
+2. Instantiates the caster you specify
+3. Applies that caster to each element
+4. Returns an array of transformed values
+
+## Basic example: array of dates
+
+Convert an array of `DateTime` objects to ISO-8601 strings:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+// Source with array of dates
+class EventsInput
+{
+    public function __construct(
+        /** @var DateTimeInterface[] */
+        public array $dates
+    ) {}
+}
+
+// Target with array of strings
+#[ConstructorMapper]
+class EventsResource
+{
+    public function __construct(
+        #[MapProperty(source: 'dates')]
+        #[CastIterable(class: CastDateTime::class)]
+        /** @var string[] */
+        public array $dates
+    ) {}
+}
+
+// Map it
+$mapper = new Mapper();
+$mapper->bind(EventsInput::class, EventsResource::class);
+
+$input = new EventsInput([
+    new DateTimeImmutable('2020-01-01'),
+    new DateTimeImmutable('2021-02-02'),
+    new DateTimeImmutable('2022-03-03'),
+]);
+
+$resource = $mapper->map($input);
+
+echo $resource->dates[0]; // '2020-01-01T00:00:00+00:00'
+echo $resource->dates[1]; // '2021-02-02T00:00:00+00:00'
+echo $resource->dates[2]; // '2022-03-03T00:00:00+00:00'
+```
+
+## Mapping arrays of objects
+
+Combine `CastIterable` with `CastTransformer` to map arrays of nested objects:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source entities
+class ProductEntity
+{
+    public function __construct(
+        public string $name,
+        public float $price
+    ) {}
+}
+
+class OrderEntity
+{
+    public function __construct(
+        public int $orderId,
+        /** @var ProductEntity[] */
+        public array $products
+    ) {}
+}
+
+// Target resources
+#[PropertyMapper]
+class ProductResource
+{
+    #[MapProperty(source: 'name')]
+    public string $name;
+
+    #[MapProperty(source: 'price')]
+    public float $price;
+}
+
+#[PropertyMapper]
+class OrderResource
+{
+    #[MapProperty(source: 'orderId')]
+    public int $orderId;
+
+    #[MapProperty(source: 'products')]
+    #[CastIterable(class: CastTransformer::class)]
+    /** @var ProductResource[] */
+    public array $products = [];
+}
+
+// Map it
+$mapper = new Mapper();
+$mapper->bind(ProductEntity::class, ProductResource::class);
+$mapper->bind(OrderEntity::class, OrderResource::class);
+
+$order = new OrderEntity(
+    orderId: 1001,
+    products: [
+        new ProductEntity('Widget', 9.99),
+        new ProductEntity('Gadget', 19.99),
+    ]
+);
+
+$resource = $mapper->map($order);
+
+echo $resource->products[0]->name; // 'Widget'
+echo $resource->products[1]->price; // 19.99
+```
+
+<Note>
+When using `CastIterable` with `CastTransformer`, make sure to bind each nested type to its target using `$mapper->bind()`.
+</Note>
+
+## Nested arrays with cycles
+
+Remap handles arrays of objects with recursive relationships:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastIterable;
+use Luimedi\Remap\Attribute\Cast\CastTransformer;
+
+// Source with parent-child relationships
+class NodeInput
+{
+    public ?NodeInput $parent = null;
+    public array $children = [];
+
+    public function __construct(
+        public string $name,
+        ?NodeInput $parent = null,
+        array $children = []
+    ) {
+        $this->parent = $parent;
+        $this->children = $children;
+    }
+}
+
+// Target with same structure
+#[PropertyMapper]
+class NodeResource
+{
+    #[MapProperty(source: 'name')]
+    public string $name;
+
+    #[MapProperty(source: 'children')]
+    #[CastIterable(class: CastTransformer::class)]
+    /** @var NodeResource[] */
+    public array $children = [];
+
+    #[MapProperty(source: 'parent')]
+    #[CastTransformer]
+    public ?NodeResource $parent = null;
+}
+
+// Create a tree with cycles
+$parent = new NodeInput('parent');
+$child = new NodeInput('child', $parent);
+$parent->children = [$child];
+$child->parent = $parent; // Cycle!
+
+$mapper = new Mapper();
+$mapper->bind(NodeInput::class, NodeResource::class);
+
+$result = $mapper->map($parent);
+
+echo $result->name; // 'parent'
+echo $result->children[0]->name; // 'child'
+// Child's parent points back to $result (cycle preserved)
+assert($result->children[0]->parent === $result); // true
+```
+
+<Tip>
+Remap preserves object identity when mapping collections with cycles. The same source object will always map to the same target instance.
+</Tip>
+
+## Using with custom casters
+
+You can use `CastIterable` with any caster, including custom ones:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class UpperCase implements CastInterface
+{
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        return strtoupper((string)$value);
+    }
+}
+
+#[ConstructorMapper]
+class TagsResource
+{
+    public function __construct(
+        #[MapProperty(source: 'tags')]
+        #[CastIterable(class: UpperCase::class)]
+        public array $tags
+    ) {}
+}
+
+// ['php', 'remap'] becomes ['PHP', 'REMAP']
+```
+
+## Passing arguments to the caster
+
+If your caster accepts constructor arguments, `CastIterable` can pass them:
+
+```php
+use Attribute;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\ContextInterface;
+
+#[Attribute(Attribute::TARGET_PARAMETER | Attribute::TARGET_PROPERTY)]
+class Multiply implements CastInterface
+{
+    public function __construct(
+        private float $factor
+    ) {}
+
+    public function cast(mixed $value, ContextInterface $context): mixed
+    {
+        return $value * $this->factor;
+    }
+}
+
+#[ConstructorMapper]
+class PricesResource
+{
+    public function __construct(
+        #[MapProperty(source: 'prices')]
+        #[CastIterable(class: Multiply::class, args: [1.1])]
+        public array $prices
+    ) {}
+}
+
+// [10, 20, 30] becomes [11, 22, 33]
+```
+
+## Empty arrays and null values
+
+`CastIterable` handles edge cases gracefully:
+
+```php
+// Empty array
+$input = new EventsInput([]);
+$resource = $mapper->map($input);
+var_dump($resource->dates); // array(0) {}
+
+// Null value
+$input = new EventsInput(null);
+// This will cause an error - CastIterable expects an iterable
+// Use CastDefault to provide a fallback:
+
+#[ConstructorMapper]
+class SafeEventsResource
+{
+    public function __construct(
+        #[MapProperty(source: 'dates')]
+        #[CastDefault(default: [])]
+        #[CastIterable(class: CastDateTime::class)]
+        public array $dates
+    ) {}
+}
+```
+
+<Warning>
+`CastIterable` expects the input to be iterable. If you pass a non-iterable value (like null), PHP will throw an error when attempting to iterate. Use `CastDefault` to provide a safe fallback.
+</Warning>
+
+## Mapping multiple collections
+
+You can apply `CastIterable` to multiple properties on the same class:
+
+```php
+#[ConstructorMapper]
+class ReportResource
+{
+    public function __construct(
+        #[MapProperty(source: 'dates')]
+        #[CastIterable(class: CastDateTime::class)]
+        public array $dates,
+
+        #[MapProperty(source: 'values')]
+        #[CastIterable(class: FormatNumber::class)]
+        public array $values,
+
+        #[MapProperty(source: 'items')]
+        #[CastIterable(class: CastTransformer::class)]
+        public array $items
+    ) {}
+}
+```
+
+## Best practices
+
+- Use `CastIterable` with `CastTransformer` for arrays of objects
+- Use `CastIterable` with built-in casters like `CastDateTime` for scalar transformations
+- Combine with `CastDefault` to handle null or missing arrays safely
+- Always bind nested types when using `CastTransformer` in iterables
+- Remember that cycles are preserved when mapping collections of objects
+- Use doc blocks to document the array element type for better IDE support

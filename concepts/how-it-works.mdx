@@ -1,0 +1,186 @@
+---
+title: How it works
+description: Understanding Remap's architecture and target-driven mapping approach
+---
+
+Remap is built around a simple yet powerful architecture that enables attribute-driven object-to-object mapping. This page explains the core components and how they work together.
+
+## Architecture overview
+
+Remap's architecture consists of three main components:
+
+### Engine
+
+The `Engine` is responsible for executing the mapping process. It:
+
+- Stores bindings between source types and target types
+- Resolves the appropriate target type for a given source object
+- Executes the transformation by reading attributes from the target class
+- Manages a registry to handle recursive mappings and preserve reference cycles
+
+```php
+class Engine implements EngineInterface
+{
+    protected array $bindings = [];
+    
+    public function bind(string $abstract, string|callable $resolver): static
+    public function resolve(mixed $object, ContextInterface $context): string
+    public function execute(mixed $from, string $type, ContextInterface $context): mixed
+}
+```
+
+The Engine creates placeholder instances for recursive mappings, preventing infinite loops when objects reference each other.
+
+### Mapper
+
+The `Mapper` is the main entry point for users. It:
+
+- Provides a simple API for binding source types to target types
+- Manages contextual information for the mapping process
+- Delegates the actual mapping work to the Engine
+
+```php
+$mapper = new Mapper();
+$mapper->bind(BookEntity::class, BookResource::class);
+$resource = $mapper->map($entity);
+```
+
+### Bindings
+
+Bindings associate source types with target types. You can bind:
+
+- Class names to class names: `$mapper->bind(BookEntity::class, BookResource::class)`
+- Scalar types using the `type:` prefix: `$mapper->bind('type:array', ArrayResource::class)`
+- Dynamic resolvers that choose the target type at runtime based on the source and context
+
+<Note>
+Bindings are stored in the Engine and can be either static (class name strings) or dynamic (callables that inspect the source to determine the target type).
+</Note>
+
+## Target-driven mapping
+
+Remap's defining principle is **target-driven mapping**: the target class declares how it wants to receive data, not the source.
+
+### Why target-driven?
+
+This approach provides several benefits:
+
+- **Separation of concerns**: Mapping logic lives with the data consumer, not the producer
+- **Flexibility**: Multiple target types can map from the same source in different ways
+- **Clarity**: You can see exactly how a class is populated by looking at its attributes
+- **Independence**: Source objects don't need to know about or depend on target types
+
+### How it works
+
+When you call `$mapper->map($source)`, Remap:
+
+1. **Resolves** the target type using the registered bindings
+2. **Reflects** on the target class to find mapping attributes
+3. **Executes** transformer attributes (like `ConstructorMapper` or `PropertyMapper`)
+4. **Extracts** values from the source using mapping attributes (`MapProperty`, `MapGetter`)
+5. **Transforms** those values using caster attributes (`CastDateTime`, `CastTransformer`, etc.)
+6. **Returns** the fully-populated target instance
+
+```php
+// The target class declares its own mapping rules
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+        
+        #[MapProperty(source: 'publishedAt')]
+        #[CastDateTime]
+        public string $publishedAt
+    ) {}
+}
+```
+
+## Execution flow
+
+Here's the detailed flow when mapping an object:
+
+### 1. Binding resolution
+
+The Engine looks up the source type (class name or scalar type) in its bindings registry:
+
+```php
+$type = is_object($object) ? get_class($object) : 'type:' . gettype($object);
+```
+
+If the binding is a callable, it invokes the resolver to determine the target type dynamically.
+
+### 2. Instance creation
+
+The Engine creates a placeholder instance using reflection:
+
+```php
+$instance = $reflectionClass->newInstanceWithoutConstructor();
+```
+
+This placeholder is registered immediately to handle recursive references.
+
+### 3. Transformer execution
+
+The Engine finds all class-level attributes implementing `TransformerInterface` and invokes them:
+
+```php
+foreach ($attributes as $attribute) {
+    $attributeInstance = $attribute->newInstance();
+    
+    if ($attributeInstance instanceof TransformerInterface) {
+        $instance = $attributeInstance->transform($from, $instance, $context, $mappingTarget);
+    }
+}
+```
+
+Transformers like `ConstructorMapper` and `PropertyMapper` populate the instance with mapped values.
+
+### 4. Mapping and casting
+
+For each parameter or property:
+
+1. **Map** attributes extract the raw value from the source
+2. **Cast** attributes transform the value into the desired shape
+3. The final value is assigned to the parameter or property
+
+<Info>
+Mapping always occurs before casting. This ensures casters receive the extracted value, not the source container.
+</Info>
+
+### 5. Registry update
+
+The fully-populated instance is registered so recursive references can reuse it:
+
+```php
+$registry[$id] = $instance;
+$context->set('__mapping_registry__', $registry);
+```
+
+## Handling recursion
+
+Remap safely handles circular references and recursive structures:
+
+- When an object is first encountered, a placeholder instance is created and registered
+- If the same source object is encountered again during mapping (circular reference), the existing placeholder is returned
+- After mapping completes, the placeholder is updated with the final values
+
+This prevents infinite loops while preserving object identity.
+
+## Context and state
+
+The `Context` object carries information throughout the mapping process:
+
+- User-provided context values (for dynamic binding decisions)
+- Internal state like the mapping registry and casting stack
+- References to the Engine for nested mappings
+
+```php
+$mapper->withContext('feature_flag', true);
+$resource = $mapper->map($entity);
+```
+
+<Tip>
+Use context to pass runtime configuration to resolvers and casters without coupling them to global state.
+</Tip>

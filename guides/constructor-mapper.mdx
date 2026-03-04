@@ -1,0 +1,254 @@
+---
+title: Constructor mapper
+description: Use ConstructorMapper to build immutable objects by mapping values directly to constructor parameters
+---
+
+The `ConstructorMapper` attribute instructs Remap to build your target object by mapping values to constructor parameters. This approach is ideal for immutable value objects and domain models where all dependencies are declared in the constructor.
+
+## How it works
+
+When the Remap engine encounters a class with `ConstructorMapper`, it:
+
+1. Collects all constructor parameters
+2. Extracts values from the source using `MapProperty` or `MapGetter` attributes
+3. Applies any casters (like `CastDateTime`)
+4. Calls the constructor with the transformed values
+
+## Basic example
+
+```php
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapProperty(source: 'username')]
+        public string $username,
+
+        #[MapProperty(source: 'email')]
+        public string $email,
+
+        #[MapProperty(source: 'isActive')]
+        public bool $isActive
+    ) {}
+}
+```
+
+## Using MapProperty
+
+`MapProperty` reads values from the source object or array using dot-notation for nested properties.
+
+### Simple properties
+
+```php
+#[ConstructorMapper]
+class ProductResource
+{
+    public function __construct(
+        #[MapProperty(source: 'sku')]
+        public string $sku,
+
+        #[MapProperty(source: 'price')]
+        public float $price
+    ) {}
+}
+```
+
+### Nested properties
+
+Use dot-notation to access nested data:
+
+```php
+class BookEntity
+{
+    public array $author = ['name' => 'J.R.R. Tolkien', 'country' => 'UK'];
+}
+
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'author.name')]
+        public string $authorName,
+
+        #[MapProperty(source: 'author.country')]
+        public string $authorCountry
+    ) {}
+}
+```
+
+<Note>
+`MapProperty` works with both arrays and objects. It uses the internal `Data::get()` helper to traverse nested structures safely.
+</Note>
+
+## Using MapGetter
+
+`MapGetter` calls a method on the source object to retrieve computed or encapsulated values.
+
+```php
+class BookEntity
+{
+    public function __construct(
+        public string $title,
+        private string $genre
+    ) {}
+
+    public function getType(): string
+    {
+        return strtolower($this->genre);
+    }
+}
+
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+
+        #[MapGetter(source: 'getType')]
+        public string $type
+    ) {}
+}
+```
+
+<Warning>
+The method specified in `MapGetter` must exist on the source object. If it doesn't exist, PHP will throw an exception.
+</Warning>
+
+## Combining with casters
+
+`ConstructorMapper` works seamlessly with casters to transform values before passing them to the constructor.
+
+```php
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[ConstructorMapper]
+class EventResource
+{
+    public function __construct(
+        #[MapProperty(source: 'name')]
+        public string $name,
+
+        #[MapProperty(source: 'startDate')]
+        #[CastDateTime]
+        public string $startDate
+    ) {}
+}
+```
+
+The mapping order is: **extract value → apply casters → pass to constructor**.
+
+## Using with PropertyMapper
+
+You can combine `ConstructorMapper` and `PropertyMapper` on the same class. The constructor runs first to create the instance, then properties are assigned:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+
+#[ConstructorMapper]
+#[PropertyMapper]
+class OrderResource
+{
+    #[MapProperty(source: 'createdAt')]
+    #[CastDateTime]
+    public string $createdAt;
+
+    public function __construct(
+        #[MapProperty(source: 'id')]
+        public int $id,
+
+        #[MapProperty(source: 'total')]
+        public float $total
+    ) {}
+}
+```
+
+This pattern is useful when you have:
+- Required values that must be set via constructor
+- Optional or computed values that can be set as properties
+
+## Benefits of constructor mapping
+
+<Accordion title="Immutability">
+  Constructor mapping encourages immutable objects by initializing all properties at construction time. This makes your domain models safer and easier to reason about.
+</Accordion>
+
+<Accordion title="Type safety">
+  Constructor parameters with type hints ensure that mapped values match expected types. PHP will enforce these types at construction time.
+</Accordion>
+
+<Accordion title="Dependency declaration">
+  All required data is explicitly declared in the constructor signature, making dependencies clear and self-documenting.
+</Accordion>
+
+<Accordion title="Validation in one place">
+  Constructor mapping gives you a single location to validate and normalize data before the object is fully constructed.
+</Accordion>
+
+## Working example
+
+Here's a complete example mapping a user entity to a resource:
+
+```php
+use Luimedi\Remap\Mapper;
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+// Source from database
+class UserEntity
+{
+    public function __construct(
+        public int $id,
+        public string $username,
+        public string $email,
+        public DateTimeInterface $registeredAt
+    ) {}
+}
+
+// Target API resource
+#[ConstructorMapper]
+class UserResource
+{
+    public function __construct(
+        #[MapProperty(source: 'id')]
+        public int $id,
+
+        #[MapProperty(source: 'username')]
+        public string $username,
+
+        #[MapProperty(source: 'email')]
+        public string $email,
+
+        #[MapProperty(source: 'registeredAt')]
+        #[CastDateTime]
+        public string $registeredAt
+    ) {}
+}
+
+// Map it
+$mapper = new Mapper();
+$mapper->bind(UserEntity::class, UserResource::class);
+
+$entity = new UserEntity(
+    id: 1,
+    username: 'johndoe',
+    email: 'john@example.com',
+    registeredAt: new DateTimeImmutable('2024-01-15')
+);
+
+$resource = $mapper->map($entity);
+
+echo $resource->registeredAt; // '2024-01-15T00:00:00+00:00'
+```
+
+## Best practices
+
+- Use `ConstructorMapper` for immutable value objects and DTOs
+- Keep constructors focused on initialization, not complex logic
+- Combine with `PropertyMapper` when you need both required and optional fields
+- Use `MapGetter` for computed values, `MapProperty` for direct data access
+- Let casters handle type transformations rather than doing it in the constructor

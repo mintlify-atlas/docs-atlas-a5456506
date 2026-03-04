@@ -1,0 +1,154 @@
+---
+title: Engine
+description: The core mapping execution engine that processes attributes and transforms objects
+---
+
+The `Engine` class implements `EngineInterface` and is responsible for resolving target types, binding source types to targets, and executing the actual mapping process by reading and processing attributes.
+
+## EngineInterface
+
+The interface that defines the contract for mapping engines.
+
+```php
+interface EngineInterface
+{
+    public function bind(string $abstract, string|callable $resolver): static;
+    public function resolve(mixed $object, ContextInterface $context): string;
+    public function execute(mixed $from, string $type, ContextInterface $context): mixed;
+}
+```
+
+## bind()
+
+Binds a source type to a target type or a resolver function.
+
+```php
+public function bind(string $abstract, string|callable $resolver): static
+```
+
+<ParamField path="abstract" type="string" required>
+  The source type (class name or 'type:\<type\>').
+</ParamField>
+
+<ParamField path="resolver" type="string|callable" required>
+  The target type (class name) or a resolver function with signature `callable($object, ContextInterface $context):string`.
+</ParamField>
+
+<ResponseField name="return" type="static">
+  Returns the Engine instance for method chaining.
+</ResponseField>
+
+### Example
+
+```php
+$engine = new Engine();
+$engine->bind(UserDTO::class, User::class);
+
+// With resolver function
+$engine->bind(UserDTO::class, function($object, $context) {
+    return $object->role === 'admin' ? AdminUser::class : User::class;
+});
+```
+
+## resolve()
+
+Resolves the target type for the given object.
+
+```php
+public function resolve(mixed $object, ContextInterface $context): string
+```
+
+<ParamField path="object" type="mixed" required>
+  The source object to resolve the target type for.
+</ParamField>
+
+<ParamField path="context" type="ContextInterface" required>
+  The context object containing contextual information for the resolution.
+</ParamField>
+
+<ResponseField name="return" type="string">
+  The fully qualified class name of the target type.
+</ResponseField>
+
+<ResponseField name="throws" type="InvalidArgumentException">
+  Thrown if no binding is found or cannot be resolved.
+</ResponseField>
+
+<Note>
+  For objects, the source type is determined using `get_class()`. For primitive types, the format 'type:\<type\>' is used (e.g., 'type:array', 'type:string').
+</Note>
+
+### Example
+
+```php
+$engine->bind(UserDTO::class, User::class);
+
+$userDto = new UserDTO();
+$targetType = $engine->resolve($userDto, $context);
+// Returns: 'App\\Models\\User'
+```
+
+## execute()
+
+Executes the mapping process from the source object to an instance of the target type.
+
+```php
+public function execute(mixed $from, string $type, ContextInterface $context): mixed
+```
+
+<ParamField path="from" type="mixed" required>
+  The source object to map from.
+</ParamField>
+
+<ParamField path="type" type="string" required>
+  The fully qualified class name of the target type.
+</ParamField>
+
+<ParamField path="context" type="ContextInterface" required>
+  The context object containing contextual information for the mapping.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The mapped instance of the target type.
+</ResponseField>
+
+<ResponseField name="throws" type="ReflectionException">
+  Thrown if the target type class does not exist.
+</ResponseField>
+
+<Warning>
+  This method creates instances using reflection and processes all `TransformerInterface` attributes on the target class. It handles recursive references by maintaining a mapping registry in the context.
+</Warning>
+
+### How it works
+
+1. Creates a reflection class for the target type
+2. For object sources, creates a placeholder instance to handle recursive references
+3. Stores the instance in a mapping registry using `spl_object_hash()` as the key
+4. Processes all class attributes that implement `TransformerInterface`
+5. Updates the registry with the final mapped instance
+
+### Example
+
+```php
+$engine->bind(UserDTO::class, User::class);
+
+$userDto = new UserDTO('John', 'Doe');
+$context = new Context();
+
+$user = $engine->execute($userDto, User::class, $context);
+```
+
+### Recursive reference handling
+
+The engine automatically handles circular references by maintaining a mapping registry:
+
+```php
+// If a source object is encountered again during mapping,
+// the engine returns the already-created target instance
+$registry = $context->get('__mapping_registry__', []);
+```
+
+<Note>
+  The mapping registry is stored in the context under the key `__mapping_registry__` and uses `spl_object_hash()` to track source objects.
+</Note>

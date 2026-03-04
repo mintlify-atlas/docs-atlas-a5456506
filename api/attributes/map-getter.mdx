@@ -1,0 +1,154 @@
+---
+title: MapGetter
+description: Maps a source object method result to a target property with automatic getter resolution
+---
+
+## Overview
+
+The `MapGetter` attribute maps data from a source object method to a target property. It automatically resolves getter methods following common naming conventions and calls them to retrieve the mapped value.
+
+## Constructor
+
+<ParamField path="source" type="string" optional>
+  The method name to call on the source object. If not specified, automatically resolves to `get{PropertyName}` or falls back to `{propertyName}` if the getter exists.
+</ParamField>
+
+## Behavior
+
+### Auto-resolution
+
+When the `source` parameter is omitted, `MapGetter` attempts to resolve the method name in the following order:
+
+1. `get{PropertyName}` - Standard getter convention (e.g., `getName()` for property `name`)
+2. `{propertyName}` - Direct method name (e.g., `name()` for property `name`)
+
+```php
+class UserDto
+{
+    #[MapGetter] // Calls $source->getName() or $source->name()
+    public string $name;
+}
+```
+
+### Explicit method specification
+
+You can explicitly specify which method to call:
+
+```php
+class ProfileDto
+{
+    #[MapGetter(source: 'getFullName')]
+    public string $displayName;
+    
+    #[MapGetter(source: 'isActive')]
+    public bool $active;
+}
+```
+
+### Method calling
+
+The attribute calls the resolved method on the source object with no arguments and returns its result:
+
+```php
+class User
+{
+    private string $firstName = 'John';
+    private string $lastName = 'Doe';
+    
+    public function getFullName(): string
+    {
+        return $this->firstName . ' ' . $this->lastName;
+    }
+}
+
+class UserDto
+{
+    #[MapGetter(source: 'getFullName')]
+    public string $fullName; // Will be 'John Doe'
+}
+```
+
+<Note>
+  If the method cannot be resolved or doesn't exist on the source object, `MapGetter` throws an `InvalidArgumentException`.
+</Note>
+
+## Validation
+
+The attribute performs strict validation:
+- Source must be an object (not an array or scalar)
+- Resolved method must exist on the source object
+- If resolution fails, an exception is thrown with a descriptive message
+
+```php
+// Throws: "MapGetter could not resolve a method for target 'propertyName'"
+```
+
+## Usage targets
+
+The `MapGetter` attribute can be applied to:
+- Class properties
+- Constructor parameters
+
+```php
+class ProductDto
+{
+    #[MapGetter]
+    public string $name;
+    
+    public function __construct(
+        #[MapGetter(source: 'getId')]
+        public int $id
+    ) {}
+}
+```
+
+## Example
+
+```php
+use Luimedi\Remap\Attribute\MapGetter;
+
+class Order
+{
+    private int $id = 12345;
+    private float $subtotal = 100.00;
+    private float $tax = 8.50;
+    
+    public function getId(): int
+    {
+        return $this->id;
+    }
+    
+    public function getTotal(): float
+    {
+        return $this->subtotal + $this->tax;
+    }
+    
+    public function formatted(): string
+    {
+        return "Order #{$this->id}";
+    }
+}
+
+class OrderDto
+{
+    #[MapGetter] // Calls getId()
+    public int $id;
+    
+    #[MapGetter(source: 'getTotal')] // Calls getTotal()
+    public float $total;
+    
+    #[MapGetter(source: 'formatted')] // Calls formatted()
+    public string $display;
+}
+
+// Result:
+// OrderDto {
+//   id: 12345,
+//   total: 108.50,
+//   display: 'Order #12345'
+// }
+```
+
+<Tip>
+  Use `MapGetter` when mapping from objects with getter methods or computed properties. For direct property access, use [`MapProperty`](/api/attributes/map-property) instead.
+</Tip>

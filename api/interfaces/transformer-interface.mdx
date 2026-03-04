@@ -1,0 +1,175 @@
+---
+title: TransformerInterface
+description: Interface for implementing custom object transformation strategies
+---
+
+## Overview
+
+The `TransformerInterface` defines the contract for implementing custom transformation strategies. Classes implementing this interface can be used as class-level attributes to control how source objects are mapped to target objects.
+
+<Info>
+Transformers provide complete control over the mapping process. They are applied at the class level and determine how an entire object is transformed.
+</Info>
+
+## Interface definition
+
+```php
+namespace Luimedi\Remap\Attribute;
+
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+
+interface TransformerInterface
+{
+    /**
+     * Transforms the given source object into an instance of the target class.
+     */
+    public function transform(mixed $source, mixed $target, ContextInterface $context, MappingTarget $mappingTarget): mixed;
+}
+```
+
+## Method signature
+
+### transform()
+
+Transforms the source object into an instance of the target class.
+
+<ParamField path="source" type="mixed">
+  The source object or data to transform from. This is typically the input data being mapped.
+</ParamField>
+
+<ParamField path="target" type="mixed">
+  The target class name (string) or an existing instance to populate. When a string, a new instance should be created.
+</ParamField>
+
+<ParamField path="context" type="ContextInterface">
+  The mapping context providing access to the mapper and additional runtime information.
+</ParamField>
+
+<ParamField path="mappingTarget" type="MappingTarget">
+  Information about the target being mapped to, including its name and type.
+</ParamField>
+
+<ResponseField name="return" type="mixed">
+  The transformed target object, fully populated with data from the source.
+</ResponseField>
+
+## Example implementation
+
+### Property mapper transformer
+
+```php
+use Luimedi\Remap\Attribute\TransformerInterface;
+use Luimedi\Remap\Attribute\Cast\CastInterface;
+use Luimedi\Remap\Attribute\MapInterface;
+use Luimedi\Remap\ContextInterface;
+use Luimedi\Remap\MappingTarget;
+use ReflectionClass;
+use ReflectionProperty;
+
+#[\Attribute(\Attribute::TARGET_CLASS)]
+class PropertyMapper implements TransformerInterface
+{
+    public function transform(
+        mixed $source,
+        mixed $target,
+        ContextInterface $context,
+        MappingTarget $mappingTarget
+    ): mixed {
+        $reflectionClass = new ReflectionClass($target);
+        $properties = $reflectionClass->getProperties(ReflectionProperty::IS_PUBLIC);
+        $instance = is_string($target) ? new $target() : $target;
+
+        foreach ($properties as $property) {
+            $value = null;
+
+            $type = null;
+            $propType = $property->getType();
+
+            if ($propType && method_exists($propType, 'getName')) {
+                $type = $propType->getName();
+            }
+
+            $propTarget = new MappingTarget($property->getName(), $type);
+
+            // Process property attributes
+            foreach ($this->getValidAttributes($property) as $attribute) {
+                if ($attribute instanceof CastInterface) {
+                    $value = $attribute->cast($value, $context, $propTarget);
+                } elseif ($attribute instanceof MapInterface) {
+                    $value = $attribute->map($source, $context, $propTarget);
+                }
+            }
+
+            $property->setValue($instance, $value);
+        }
+
+        return $instance;
+    }
+
+    private function getValidAttributes(ReflectionProperty $property): array
+    {
+        $validAttributes = [];
+        $attributes = $property->getAttributes();
+
+        foreach ($attributes as $attribute) {
+            $instance = $attribute->newInstance();
+
+            if ($instance instanceof MapInterface || $instance instanceof CastInterface) {
+                $validAttributes[] = $instance;
+            }
+        }
+
+        // Sort: Maps before Casts
+        usort($validAttributes, function ($a, $b) {
+            if ($a instanceof CastInterface && $b instanceof MapInterface) {
+                return 1;
+            } elseif ($a instanceof MapInterface && $b instanceof CastInterface) {
+                return -1;
+            }
+            return 0;
+        });
+
+        return $validAttributes;
+    }
+}
+```
+
+## Usage
+
+Apply transformer attributes at the class level:
+
+```php
+use Luimedi\Remap\Attribute\PropertyMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+
+#[PropertyMapper]
+class UserDto
+{
+    #[MapProperty('user_id')]
+    public int $id;
+
+    #[MapProperty('user_name')]
+    public string $name;
+
+    #[MapProperty('email_address')]
+    public string $email;
+}
+```
+
+<Note>
+Only one transformer can be applied per class. If multiple transformer attributes are present, the behavior is undefined.
+</Note>
+
+## Built-in transformers
+
+Remap provides these built-in transformer implementations:
+
+- **PropertyMapper** - Maps public properties using property-level attributes
+- **ConstructorMapper** - Maps data to constructor parameters
+
+## See also
+
+- [CastInterface](/api/interfaces/cast-interface) - For implementing property-level casts
+- [ConstructorMapper](/api/attributes/constructor-mapper) - Built-in constructor transformer
+- [PropertyMapper](/api/attributes/property-mapper) - Built-in property transformer

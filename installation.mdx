@@ -1,0 +1,61 @@
+---
+title: Installation
+description: Learn how to install Remap and get started with attribute-driven object mapping in PHP
+---
+
+Remap is a lightweight PHP library that provides attribute-driven object mapping with a small, pluggable engine.
+
+## Requirements
+
+Before installing Remap, ensure your environment meets these requirements:
+
+- **PHP 8.0 or higher** - Remap uses PHP attributes which require PHP 8.0+
+
+## Installing with Composer
+
+Install Remap using Composer, PHP's dependency manager. Run this command from your project root:
+
+```bash
+composer require luimedi/remap
+```
+
+<Note>
+If you don't have Composer installed, visit [getcomposer.org](https://getcomposer.org/) for installation instructions.
+</Note>
+
+## Verify installation
+
+After installation, verify that Remap is available in your project by creating a simple test file:
+
+```php
+<?php
+
+require 'vendor/autoload.php';
+
+use Luimedi\Remap\Mapper;
+
+$mapper = new Mapper();
+echo "Remap installed successfully!";
+```
+
+Run the file to confirm the installation:
+
+```bash
+php test.php
+```
+
+If you see "Remap installed successfully!" without any errors, you're ready to start mapping objects.
+
+## Next steps
+
+<Steps>
+  <Step title="Complete the quickstart">
+    Follow the [quickstart guide](/quickstart) to build your first object mapper
+  </Step>
+  <Step title="Explore mapping attributes">
+    Learn about `ConstructorMapper`, `PropertyMapper`, and mapping attributes
+  </Step>
+  <Step title="Use casters">
+    Transform values with built-in casters like `CastDateTime` and `CastTransformer`
+  </Step>
+</Steps>

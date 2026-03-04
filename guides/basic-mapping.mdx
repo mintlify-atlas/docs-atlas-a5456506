@@ -1,0 +1,131 @@
+---
+title: Basic mapping
+description: Learn the fundamentals of mapping objects with Remap using attribute-driven configuration
+---
+
+Remap is a lightweight PHP library that maps objects to other objects using attributes. The target class defines how it wants to receive data, keeping mapping logic colocated with the destination.
+
+## Quick start
+
+The simplest way to map objects is to use the `ConstructorMapper` attribute on your target class and `MapProperty` attributes on constructor parameters.
+
+<Steps>
+  <Step title="Create your source object">
+    This is the object you want to transform. It could come from a database, API, or anywhere else.
+
+    ```php
+    class BookEntity
+    {
+        public function __construct(
+            public string $title,
+            public string $author,
+            public DateTimeInterface $publishedAt
+        ) {}
+    }
+    ```
+  </Step>
+
+  <Step title="Define your target resource">
+    Add the `ConstructorMapper` attribute to the class and `MapProperty` to each constructor parameter. The `source` parameter tells Remap which property to read from the source object.
+
+    ```php
+    use Luimedi\Remap\Attribute\ConstructorMapper;
+    use Luimedi\Remap\Attribute\MapProperty;
+
+    #[ConstructorMapper]
+    class BookResource
+    {
+        public function __construct(
+            #[MapProperty(source: 'title')]
+            public string $title,
+
+            #[MapProperty(source: 'author')]
+            public string $author,
+
+            #[MapProperty(source: 'publishedAt')]
+            public DateTimeInterface $publishedAt
+        ) {}
+    }
+    ```
+  </Step>
+
+  <Step title="Configure the mapper and bind types">
+    Create a `Mapper` instance and bind your source type to your target type.
+
+    ```php
+    use Luimedi\Remap\Mapper;
+
+    $mapper = new Mapper();
+    $mapper->bind(BookEntity::class, BookResource::class);
+    ```
+  </Step>
+
+  <Step title="Map your object">
+    Call `map()` with your source object to get the mapped result.
+
+    ```php
+    $entity = new BookEntity(
+        title: 'El Hobbit',
+        author: 'J.R.R. Tolkien',
+        publishedAt: new DateTimeImmutable('1937-09-21')
+    );
+
+    $resource = $mapper->map($entity);
+
+    echo $resource->title; // 'El Hobbit'
+    echo $resource->author; // 'J.R.R. Tolkien'
+    ```
+  </Step>
+</Steps>
+
+## Mapping multiple objects
+
+Use `mapAsIterable()` to map an array or collection of objects in one call:
+
+```php
+$entities = [
+    new BookEntity('El Hobbit', 'J.R.R. Tolkien', new DateTimeImmutable('1937-09-21')),
+    new BookEntity('1984', 'George Orwell', new DateTimeImmutable('1949-06-08')),
+];
+
+$resources = $mapper->mapAsIterable($entities);
+
+foreach ($resources as $resource) {
+    echo $resource->title;
+}
+```
+
+## Default source property names
+
+<Tip>
+If the source property name matches the target parameter name, you can omit the `source` parameter:
+
+```php
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty] // Reads from 'title' property
+        public string $title,
+
+        #[MapProperty] // Reads from 'author' property
+        public string $author
+    ) {}
+}
+```
+</Tip>
+
+## Key principles
+
+- **Target-driven mapping**: The target class declares how it wants to receive data, not the source.
+- **Attribute-based configuration**: Mapping rules live directly on the class using PHP attributes.
+- **Type safety**: Remap works with your existing type hints and promotes immutable value objects.
+- **Separation of concerns**: Input data and output models remain independent with clear boundaries.
+
+## Next steps
+
+Now that you understand basic mapping, explore these advanced features:
+
+- [Constructor mapper](/guides/constructor-mapper) - Deep dive on constructor-based mapping
+- [Property mapper](/guides/property-mapper) - Map to public properties instead of constructor parameters
+- [Custom casters](/guides/custom-casters) - Transform values during mapping (dates, defaults, custom logic)

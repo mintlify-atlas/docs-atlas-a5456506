@@ -1,80 +1,214 @@
 ---
-title: "Quickstart"
-description: "Start building awesome documentation in minutes"
+title: Quickstart
+description: Get started with Remap in minutes with this practical guide
 ---
 
-## Get started in three steps
+This guide walks you through creating your first object mapping with Remap. You'll map a database entity to a JSON-serializable resource with type transformations.
 
-Get your documentation site running locally and make your first customization.
+## Prerequisites
 
-### Step 1: Set up your local environment
+Before you begin, make sure you have:
 
-<AccordionGroup>
-  <Accordion icon="copy" title="Clone your docs locally">
-    During the onboarding process, you created a GitHub repository with your docs content if you didn't already have one. You can find a link to this repository in your [dashboard](https://dashboard.mintlify.com).
-    
-    To clone the repository locally so that you can make and preview changes to your docs, follow the [Cloning a repository](https://docs.github.com/en/repositories/creating-and-managing-repositories/cloning-a-repository) guide in the GitHub docs.
-  </Accordion>
-  <Accordion icon="rectangle-terminal" title="Start the preview server">
-    1. Install the Mintlify CLI: `npm i -g mint`
-    2. Navigate to your docs directory and run: `mint dev`
-    3. Open `http://localhost:3000` to see your docs live!
-    
-    <Tip>Your preview updates automatically as you edit files.</Tip>
-  </Accordion>
-</AccordionGroup>
+- PHP 8.0 or higher installed
+- Remap installed via Composer (`composer require luimedi/remap`)
 
-### Step 2: Deploy your changes
+## Create your first mapping
 
-<AccordionGroup>
-  <Accordion icon="github" title="Install our GitHub app">
-    Install the Mintlify GitHub app from your [dashboard](https://dashboard.mintlify.com/settings/organization/github-app).
-    
-    Our GitHub app automatically deploys your changes to your docs site, so you don't need to manage deployments yourself.
-</Accordion>
-<Accordion icon="palette" title="Update your site name and colors">
-    For a first change, let's update the name and colors of your docs site.
+<Steps>
+  <Step title="Create the source class">
+    First, define a source entity that represents your input data. This could be from a database, API, or any other source:
 
-    1. Open `docs.json` in your editor.
-    2. Change the `"name"` field to your project name.
-    3. Update the `"colors"` to match your brand.
-    4. Save and see your changes instantly at `http://localhost:3000`.
+    ```php BookEntity.php
+    <?php
 
-    <Tip>Try changing the primary color to see an immediate difference!</Tip>
-  </Accordion>
-</AccordionGroup>
+    class BookEntity
+    {
+        public function __construct(
+            public string $title,
+            public string $author,
+            public DateTimeInterface $publishedAt
+        ) {}
+    }
+    ```
 
-### Step 3: Go live
+    This simple entity has three properties that we want to map to a different structure.
+  </Step>
 
-<Accordion icon="rocket" title="Publish your docs">
-  1. Commit and push your changes.
-  2. Your docs will update and be live in moments!
-</Accordion>
+  <Step title="Create the target class with mapping attributes">
+    Now create a target resource class that declares how it wants to receive data using attributes:
 
-## Next steps
+    ```php BookResource.php
+    <?php
 
-Now that you have your docs running, explore these key features:
+    use Luimedi\Remap\Attribute\ConstructorMapper;
+    use Luimedi\Remap\Attribute\MapProperty;
+    use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+    #[ConstructorMapper]
+    class BookResource
+    {
+        public function __construct(
+            #[MapProperty(source: 'title')]
+            public string $title,
+
+            #[MapProperty(source: 'author')]
+            public string $author,
+
+            // Transform DateTime to ISO-8601 string
+            #[MapProperty(source: 'publishedAt')]
+            #[CastDateTime]
+            public string $publishedAt
+        ) {}
+    }
+    ```
+
+    <Note>
+    The `#[ConstructorMapper]` attribute tells Remap to use the constructor for mapping. Each parameter uses `#[MapProperty]` to specify where the value comes from, and `#[CastDateTime]` transforms the DateTime object into a string.
+    </Note>
+  </Step>
+
+  <Step title="Set up the mapper and bind types">
+    Create a `Mapper` instance and bind your source type to your target type:
+
+    ```php
+    <?php
+
+    use Luimedi\Remap\Mapper;
+
+    $mapper = new Mapper();
+    $mapper->bind(BookEntity::class, BookResource::class);
+    ```
+
+    This tells Remap that when it encounters a `BookEntity`, it should map it to a `BookResource`.
+  </Step>
+
+  <Step title="Map your objects">
+    Now you can map instances from source to target:
+
+    ```php
+    $entity = new BookEntity(
+        title: 'The Hobbit',
+        author: 'J.R.R. Tolkien',
+        publishedAt: new DateTimeImmutable('1937-09-21')
+    );
+
+    $resource = $mapper->map($entity);
+
+    // Access the mapped data
+    echo $resource->title;        // 'The Hobbit'
+    echo $resource->author;       // 'J.R.R. Tolkien'
+    echo $resource->publishedAt;  // '1937-09-21T00:00:00+00:00'
+    ```
+
+    <Tip>
+    The `publishedAt` field is automatically converted from a `DateTimeInterface` to an ISO-8601 formatted string thanks to the `CastDateTime` attribute!
+    </Tip>
+  </Step>
+</Steps>
+
+## Complete example
+
+Here's the complete code in one place:
+
+<CodeGroup>
+
+```php BookEntity.php
+<?php
+
+class BookEntity
+{
+    public function __construct(
+        public string $title,
+        public string $author,
+        public DateTimeInterface $publishedAt
+    ) {}
+}
+```
+
+```php BookResource.php
+<?php
+
+use Luimedi\Remap\Attribute\ConstructorMapper;
+use Luimedi\Remap\Attribute\MapProperty;
+use Luimedi\Remap\Attribute\Cast\CastDateTime;
+
+#[ConstructorMapper]
+class BookResource
+{
+    public function __construct(
+        #[MapProperty(source: 'title')]
+        public string $title,
+
+        #[MapProperty(source: 'author')]
+        public string $author,
+
+        #[MapProperty(source: 'publishedAt')]
+        #[CastDateTime]
+        public string $publishedAt
+    ) {}
+}
+```
+
+```php usage.php
+<?php
+
+use Luimedi\Remap\Mapper;
+
+require 'vendor/autoload.php';
+
+// Set up the mapper
+$mapper = new Mapper();
+$mapper->bind(BookEntity::class, BookResource::class);
+
+// Create source data
+$entity = new BookEntity(
+    title: 'The Hobbit',
+    author: 'J.R.R. Tolkien',
+    publishedAt: new DateTimeImmutable('1937-09-21')
+);
+
+// Map to target
+$resource = $mapper->map($entity);
+
+// Use the result
+var_dump($resource);
+```
+
+</CodeGroup>
+
+## Key concepts
+
+<Steps>
+  <Step title="Target-driven mapping">
+    Remap's philosophy is that **the target class controls the mapping**. Your source objects don't need to know about mapping — the target declares what it needs and how to transform it.
+  </Step>
+
+  <Step title="Attributes for configuration">
+    PHP 8 attributes make the mapping configuration clear and type-safe. `#[MapProperty]` extracts values, `#[CastDateTime]` transforms them, and `#[ConstructorMapper]` determines the mapping strategy.
+  </Step>
+
+  <Step title="Composable casters">
+    Casters like `CastDateTime` can be combined with mapping attributes to transform values. You can chain multiple casters or create custom ones for your domain.
+  </Step>
+
+  <Step title="Bindings for type resolution">
+    The `bind()` method tells Remap how to resolve source types to target types. You can use static bindings or dynamic resolvers for runtime decisions.
+  </Step>
+</Steps>
+
+## What's next?
 
 <CardGroup cols={2}>
-
-<Card title="Write Content" icon="pen-to-square" href="/essentials/markdown">
-  Learn MDX syntax and start writing your documentation.
-</Card>
-
-<Card title="Customize style" icon="palette" href="/essentials/settings">
-  Make your docs match your brand perfectly.
-</Card>
-
-<Card title="Add code examples" icon="square-code" href="/essentials/code">
-  Include syntax-highlighted code blocks.
-</Card>
-
-<Card title="API documentation" icon="code" href="/api-reference/introduction">
-  Auto-generate API docs from OpenAPI specs.
-</Card>
-
+  <Card title="Core Concepts" icon="book" href="/concepts/how-it-works">
+    Understand how Remap works under the hood
+  </Card>
+  <Card title="Mappers" icon="diagram-project" href="/concepts/mappers">
+    Learn about ConstructorMapper and PropertyMapper
+  </Card>
+  <Card title="Nested Objects" icon="layer-group" href="/guides/nested-objects">
+    Map objects that contain other objects
+  </Card>
+  <Card title="Custom Casters" icon="wand-magic-sparkles" href="/guides/custom-casters">
+    Create custom transformations for your domain
+  </Card>
 </CardGroup>
-
-<Note>
-  **Need help?** See our [full documentation](https://mintlify.com/docs) or join our [community](https://mintlify.com/community).
-</Note>
