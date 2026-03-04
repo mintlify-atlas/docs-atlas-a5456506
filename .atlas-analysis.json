@@ -1,0 +1,121 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "Remap",
+  "projectDescription": "A lightweight PHP library for attribute-driven object-to-object mapping with support for custom casters and transformers.",
+  "theme": "palm",
+  "primaryColor": "#8B5CF6",
+  "lightColor": "#A78BFA",
+  "darkColor": "#7C3AED",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Getting Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "quickstart"
+            ]
+          },
+          {
+            "group": "Core Concepts",
+            "pages": [
+              "concepts/how-it-works",
+              "concepts/mappers",
+              "concepts/mapping-attributes",
+              "concepts/casters"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/basic-mapping",
+              "guides/constructor-mapper",
+              "guides/property-mapper",
+              "guides/nested-objects",
+              "guides/collections",
+              "guides/custom-casters",
+              "guides/custom-transformers"
+            ]
+          },
+          {
+            "group": "Advanced",
+            "pages": [
+              "advanced/dynamic-binding",
+              "advanced/context",
+              "advanced/recursive-mapping"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "API Reference",
+        "groups": [
+          {
+            "group": "Core Classes",
+            "pages": [
+              "api/mapper",
+              "api/engine",
+              "api/context"
+            ]
+          },
+          {
+            "group": "Mapper Attributes",
+            "pages": [
+              "api/attributes/constructor-mapper",
+              "api/attributes/property-mapper"
+            ]
+          },
+          {
+            "group": "Mapping Attributes",
+            "pages": [
+              "api/attributes/map-property",
+              "api/attributes/map-getter"
+            ]
+          },
+          {
+            "group": "Cast Attributes",
+            "pages": [
+              "api/casters/cast-datetime",
+              "api/casters/cast-default",
+              "api/casters/cast-iterable",
+              "api/casters/cast-transformer"
+            ]
+          },
+          {
+            "group": "Interfaces",
+            "pages": [
+              "api/interfaces/cast-interface",
+              "api/interfaces/transformer-interface"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Attribute-driven object mapping",
+    "Constructor and property mapping strategies",
+    "Built-in casters for common transformations",
+    "Recursive-safe mapping with cycle detection",
+    "Dynamic binding with runtime resolvers",
+    "Extensible via custom casters and transformers"
+  ],
+  "publicApiSurface": [
+    "Luimedi\\Remap\\Mapper",
+    "Luimedi\\Remap\\Engine",
+    "Luimedi\\Remap\\Context",
+    "Luimedi\\Remap\\Attribute\\ConstructorMapper",
+    "Luimedi\\Remap\\Attribute\\PropertyMapper",
+    "Luimedi\\Remap\\Attribute\\MapProperty",
+    "Luimedi\\Remap\\Attribute\\MapGetter",
+    "Luimedi\\Remap\\Attribute\\Cast\\CastDateTime",
+    "Luimedi\\Remap\\Attribute\\Cast\\CastDefault",
+    "Luimedi\\Remap\\Attribute\\Cast\\CastIterable",
+    "Luimedi\\Remap\\Attribute\\Cast\\CastTransformer",
+    "Luimedi\\Remap\\Attribute\\Cast\\CastInterface",
+    "Luimedi\\Remap\\Attribute\\TransformerInterface"
+  ]
+}
